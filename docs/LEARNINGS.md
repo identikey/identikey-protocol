@@ -1,5 +1,6 @@
 # Learnings
 
+- 2026-11-28: The panic in the line below is fixed (`4ded8b7`, `ikp-o70`): `sign::actor_key` returns `InvalidKey` for bytes that are not a curve point. The generic `verify` still rejects a co-signed op, and still accepts a weak or non-canonical key, so a profile that cares screens keys itself.
 - 2026-11-27: An accepted contract still had holes. Writing `docs/standards/identikey-group-v1.md` and reading it for conformance found eight places where the advise-accepted `add-governed-groups` contract left an implementer guessing or open to attack (P1 to P8 in that change's `tasks.md`). The worst let anyone who could hand a verifier a bundle stop it for a group. Write the standard before trusting the accept.
 - 2026-11-27: `identikey_log`'s generic `verify` checks every signature against `actor`, so it rejects every co-signed op, and it panics when `actor` is 32 bytes that are not a curve point (bead `ikp-o70`, `docs/spikes/add-governed-groups-h1/finding.md`). A group verifier checks signatures itself and validates each key before use.
 - 2026-11-27: A rule written for later entries, "a signature by an added key never counts toward a rule", contradicted the founding entry, where every key is added. It held only once the founding exception was stated (V1, `openspec/changes/archive/2026-11-27-add-governed-groups/reviews/2026-11-27-advise-5.md`).
