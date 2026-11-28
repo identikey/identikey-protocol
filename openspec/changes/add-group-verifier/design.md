@@ -154,4 +154,103 @@ does not edit the normative text of the standard.
 
 ## Gaps found
 
-None yet.
+Found while building stage 1. Each says the section, what is unclear, the
+reading `crates/identikey-group` takes, and whether that reading changes
+what the standard requires or only fills in what any implementer would do.
+
+1. **§14, order of checks inside a step.** Step 2 checks `group` and `seq`,
+   which live in the body, before step 3 checks the body's shape. Step 4
+   needs the added keys before step 5 computes the result. The order of the
+   checks inside steps 4 and 6 is not given. An entry with two faults
+   gets a different reason under a different order. Reading: step 2 reads
+   `group` and `seq` where they are well typed and leaves the rest to step
+   3. Added keys are the keys of `set` members that are not old keys, which
+   equals "after minus old" whenever the transition succeeds. Step 4 runs
+   in this order: one key per signature, each key valid (§2.1, §2.2), each
+   key a candidate, no key twice, the limits, each signature verifying, the
+   actor. Step 6 runs: the rule, the guard (roster entries), the lockout
+   guard, acceptance. For the founding entry, §8.1's own examples fix a
+   different order: acceptance, then the lockout guard, then the rule.
+   Fills in. It matters only for the reason a multi-fault entry reports, so
+   the vectors use single-fault cases. The standard could say that a
+   verifier reports one failing rule and that vectors name it only for
+   single-fault entries.
+
+2. **§15, what makes a policy unreadable.** "Names a `mech` value ... the
+   verifier does not know" does not say what a `mech` key outside the four
+   slots is, a slot whose value is not text, or a slot that is missing.
+   Reading: a key outside the four slots is unreadable (a later version
+   adding a slot). A present slot, or `visibility`, holding anything other
+   than its v1 text is unreadable. A missing slot or a missing `visibility`
+   is malformed, checked only after no unknown value was found. A `policy`
+   or `mech` that is not a map is malformed. Possibly changes what the
+   standard requires: a later version that drops a slot is malformed to a v1
+   verifier, not unreadable. Worth one sentence in §15.
+
+3. **§15 and §5.4, limits on an unreadable entry.** §15 says an unreadable
+   entry gets the four checks "and no others", and §14 says it goes through
+   step 1 only. The signature limits of §5.4 sit in step 4. Reading: the
+   65,536-byte limit applies (step 1). The signature-count limits do not.
+   The byte limit bounds the work at about 870 signatures. Fills in by
+   following the text literally. If the intent was that limits apply to
+   every entry, §15 should say so.
+
+4. **§4.1 and §15, the body of an unreadable entry.** §15 says the verifier
+   does not interpret the body of an unreadable entry. §4.1 says the body
+   is canonical dCBOR, and the log format requires it. Reading: step 1
+   requires the body of every entry, whatever its kind, to decode as
+   canonical dCBOR (`body-encoding`). Nothing else of an unreadable body is
+   read. Fills in: canonicality is a property of the bytes, not an
+   interpretation.
+
+5. **§8.5, "signs that entry with at least one of its keys".** For a member
+   who gains a role in the same entry that changes its keys, "its keys" can
+   mean the keys before, the keys after, or either. Reading: either. A
+   signature by a key the member held before the entry or holds after it is
+   its consent. Possibly changes what the standard requires: a stricter
+   reading (keys after only) rejects a promotion signed only by a key the
+   same entry removes.
+
+6. **§6 and §7, a key moved versus a key shared.** A key under member A
+   that the entry also puts under member B, while A keeps it, breaks both
+   "a key under one member before and under a different member after" (§6)
+   and "a key appears under at most one member" (§7). Reading: the §6 rule
+   is checked first and reports `roster-key-moved`. `key-shared` is
+   reported for a key that is new in the entry and lands under two members,
+   or a founding roster that lists one key twice. Fills in.
+
+7. **§5.4, where the member limits are checked.** Reading: at most 8 keys
+   per member is checked on the members a body carries (the founding roster
+   and `set`) in step 4. At most 256 members is checked on the founding
+   roster in step 4 and on the resulting roster in step 5. Fills in.
+
+8. **§15 check 2, a supplied key that is not usable.** "A supplied key that
+   is not an old key is not counted and is not a reason to reject" could be
+   read to cover a key that is not a valid Ed25519 key, such as a key in the
+   tagged form. But the same check requires every signature to verify under
+   its supplied key, and §4.3 admits only Ed25519 signatures, so such a
+   signature cannot verify. Reading: every supplied key goes through §2.1
+   and §2.2 first, and a key that fails is a rejection
+   (`key-tagged-form`, `key-weak`, ...). A valid Ed25519 key that is not old
+   is not counted and does not reject. Fills in. It agrees with §17
+   `algorithm-adoption`: an entry with a later-layout signature attached is
+   not established.
+
+9. **§3, §4 and §15, a founding position.** Reading: the first entry of a
+   chain with a kind v1 does not implement is `founding-unreadable`. A
+   founding policy with an unknown mechanism or visibility is
+   `mechanism-unknown`. A known kind other than `group.found` in the first
+   position, or `group.found` later, is `kind-position`. An empty `kind` is
+   malformed (`entry-core`), as the log format requires. Fills in.
+
+10. **§5.2 and §5.3, a negative or non-integer `k`.** "Integers are
+    unsigned" (§5.2) and "a `k` that is not a number, `majority`, or `all`
+    is an invalid entry" (§5.3) both cover `k: -2`. Reading:
+    `threshold-form`. Fills in.
+
+No disagreement between this file and the standard was found. Two
+departures from the sketch above, both in the sketch's latitude: a
+rejection is `Rejected { seq, reason }`, with `reason` a fieldless enum
+whose variants have stable names; and `Policy` carries `mech` and
+`visibility` as strings, always the v1 values when the verifier read them,
+so the builders can write a later version's policy.
