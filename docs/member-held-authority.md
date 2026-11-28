@@ -131,8 +131,9 @@ was a mistake waiting to happen.
   instead of unreadable, and the clean stop is lost.
 - Check that a key is a canonical, non-weak curve point before using it
   (§2.1). Do not call `identikey_log`'s generic `verify`: it rejects a
-  co-signed op, and it panics on an actor key that is not a curve point
-  (`ikp-o70`, open).
+  co-signed op. It no longer panics on an actor key that is not a curve
+  point (`ikp-o70`, fixed); it returns `LogError::InvalidKey`. It does
+  not screen weak or non-canonical keys, so it is not the §2.1 check.
 - An unreadable entry is stored as "unsupported" only when the prior
   `policy` quorum approved it and the witness in office settled it.
   Anything less is rejected as evidence and nothing is stored.
@@ -152,15 +153,17 @@ was a mistake waiting to happen.
 
 ## Order of work
 
-1. Fix `ikp-o70`. Small, and the verifier must not inherit the panic.
-2. The verifier crate with filled vectors (`docs/standards/vectors/group-v1/`).
+`ikp-o70` (the generic verifier's panic on a non-point actor key) is
+fixed, so it is no longer on this list.
+
+1. The verifier crate with filled vectors (`docs/standards/vectors/group-v1/`).
    Everything else depends on it.
-3. Amend identikey-core's governance contract: four living requirements
+2. Amend identikey-core's governance contract: four living requirements
    and the ADR-013 text. The list is in the standard, §16. It can run
-   beside 2.
-4. Reissue `forgejo-ci-owner-v1` as a grant scope, with the ordered
+   beside 1.
+3. Reissue `forgejo-ci-owner-v1` as a grant scope, with the ordered
    consume record. Mjolnir's owner binding waits on this.
-5. identikey-core: registrar, witness, the `ikey group` commands, and
+4. identikey-core: registrar, witness, the `ikey group` commands, and
    the approval ceremony. Step 2 above lands here, and the first group
    is founded.
-6. Step 3 above, as a protocol change.
+5. Step 3 above, as a protocol change.
