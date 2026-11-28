@@ -1,0 +1,46 @@
+[package]
+name = "identikey-group"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Reference verifier for identikey-group-v1: governed groups on an identikey-log chain"
+
+[dependencies]
+# Deterministic CBOR. The workspace `[patch.crates-io]` block points this at
+# `vendor/dcbor`, whose chrono feature set keeps wasm-bindgen out of the wasm
+# build. The verifier decodes signed entries and bodies with it directly; it
+# does not depend on `identikey-log` or `bc-envelope` to read an entry.
+dcbor = "=0.25.2"
+# The §2.1 profile: canonical point check, small-order check, `verify_strict`.
+# Same version and features as `identikey-log`, so this adds no code to a
+# build that already links the log crate. Not `workspace = true`: that would
+# add `serde`.
+ed25519-dalek = { version = "2.1.1", features = ["rand_core"] }
+# SHA-256 for the XID, `sign_digest`, assertion digests, and the state digest.
+# Already in the graph through ed25519-dalek.
+sha2 = "0.10"
+# BLAKE3 for `entry_hash`.
+blake3 = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = []
+# The §17 scenarios as functions that build their inputs from fixed seeds.
+# The tests and the stage-2 vector generator call them. Off by default, so a
+# relying party does not link fixture code.
+# `hazmat` lets a scenario make a second, different, valid signature by one
+# key, which deterministic signing never produces.
+scenarios = ["ed25519-dalek/hazmat"]
+
+[dev-dependencies]
+# Turns on `scenarios` for this crate's own tests.
+identikey-group = { path = ".", features = ["scenarios"] }
+# Only to prove that entries built here are byte-identical to the ops the log
+# crate encodes and signs. Never in `[dependencies]`.
+identikey-log = { path = "../identikey-log" }
+# Hashing and key checks done by hand in the byte-level tests.
+dcbor = "=0.25.2"
+sha2 = "0.10"
+blake3 = { workspace = true }
+ed25519-dalek = { version = "2.1.1", features = ["rand_core"] }

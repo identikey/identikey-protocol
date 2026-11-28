@@ -1252,6 +1252,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "identikey-group"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "dcbor",
+ "ed25519-dalek",
+ "identikey-group",
+ "identikey-log",
+ "sha2 0.10.9",
+ "thiserror 2.0.19",
+]
+
+[[package]]
 name = "identikey-log"
 version = "0.1.0"
 dependencies = [
