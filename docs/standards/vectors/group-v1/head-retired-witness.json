@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "head-retired-witness",
-  "covers": "A head by a replaced witness over the old prefix, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused.",
+  "covers": "A bundle that ends in the old prefix, with a head by a replaced witness, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {

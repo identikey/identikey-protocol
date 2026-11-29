@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "tip-then-conflict",
-  "covers": "Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Refused for the tip, and nothing is stored. The same without R. Refused for the tip. Entries 0 to 2 with R at 2, and E as a rival. Conflict at 2, stored. Entries 0 to 1 with R and E both as rivals, against the stored tip at R. Accept at 1, the head is not current, and nothing is stored. The same bundle with no record. Conflict at 2, stored.",
+  "covers": "Entries 0 to 1 with a head over 1 and a settled rival R at 2. Accept, the head is not current, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Refused for the tip, and nothing is stored. The same without R. Refused for the tip. Entries 0 to 2 with R at 2, and E as a rival. Conflict at 2, stored. Entries 0 to 1 with R and E both as rivals, against the stored tip at R. Accept at 1, the head is not current, and nothing is stored. The same bundle with no record. Conflict at 2, stored.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {

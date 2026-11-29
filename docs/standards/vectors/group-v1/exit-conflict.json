@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "exit-conflict",
-  "covers": "The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and nothing is stored. Two exits at one sequence. Conflict.",
+  "covers": "The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and no finding is stored. Two exits at one sequence. Conflict.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {
