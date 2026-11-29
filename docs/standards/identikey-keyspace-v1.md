@@ -31,9 +31,11 @@ so this file stands alone. That table is not patched here.
 A keyspace roster is not a grant. A Biscuit is not a wrap-list. A
 recryption group is not a keyspace. Mixing any two is a protocol error.
 
-Lightning Mesh UI and Admin say **guild** for this object. Op kinds and
-this document say **keyspace**. One object, two words. No OIDC claim
-named `guilds`. Do not title this standard `guild-v1`.
+Lightning Mesh UI and Admin label this object a **guild**. Op kinds and
+this document say **keyspace**. The word guild also names a governed
+group ([`identikey-group-v1.md`](identikey-group-v1.md)), which is a
+different object and not a keyspace. No OIDC claim named `guilds`. Do
+not title this standard `guild-v1`.
 
 ---
 

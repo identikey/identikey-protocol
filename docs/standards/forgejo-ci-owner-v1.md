@@ -1,5 +1,10 @@
 # Forgejo CI owner proof v1 (experimental)
 
+**Status:** this profile predates `identikey-group-v1`. It carries a
+keyspace id beside the guild XID. A group binds no keyspace, and
+[`identikey-group-v1.md`](identikey-group-v1.md) §16 says this profile
+is to be reissued as a grant scope.
+
 This interoperability profile describes one guild decision. The guild authorizes
 a particular Forgejo organization to own CI VMs under its XID. The action
 target is the canonical Forgejo HTTPS instance hostname and immutable numeric
