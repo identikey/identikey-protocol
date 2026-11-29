@@ -44,3 +44,12 @@ dcbor = "=0.25.2"
 sha2 = "0.10"
 blake3 = { workspace = true }
 ed25519-dalek = { version = "2.1.1", features = ["rand_core"] }
+# Only to read the published vector files in `tests/vectors_disk.rs`. The
+# generator writes JSON by hand, so neither the library nor the `scenarios`
+# feature depends on it.
+serde_json = { workspace = true }
+
+# Writes `docs/standards/vectors/group-v1/` from fixed seeds.
+[[example]]
+name = "group-vectors"
+required-features = ["scenarios"]

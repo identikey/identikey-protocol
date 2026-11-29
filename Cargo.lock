@@ -1260,6 +1260,7 @@ dependencies = [
  "ed25519-dalek",
  "identikey-group",
  "identikey-log",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.19",
 ]
