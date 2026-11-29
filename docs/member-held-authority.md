@@ -7,8 +7,11 @@ implementer should know before starting. Tracks `ikp-1zx`.
 
 ## Where things stand
 
-- `docs/standards/identikey-group-v1.md` is the living contract. It is
-  a wire standard only. No code implements it yet.
+- `docs/standards/identikey-group-v1.md` is the living contract,
+  amended 2026-11-28. `crates/identikey-group` is its reference
+  verifier, with vectors in `docs/standards/vectors/group-v1/` and an
+  independent checker in `docs/standards/vectors/check_group_v1.py`.
+  Nothing in identikey-core uses it yet.
 - The change that produced it is archived at
   `openspec/changes/archive/2026-11-27-add-governed-groups/`. Its
   `design.md` has the reasoning, `steer.md` has every user decision,
@@ -46,6 +49,20 @@ and a quorum over it is wanted.
    inference from identikey-core's custody tiers (the managed tier
    holds the signing key and signs after a passkey assertion). No group
    approval ceremony exists yet to check it against.
+
+4. **A replaced key keeps its power over the sequences where it was
+   valid.** Found on 2026-11-28 while reviewing the verifier, and now
+   stated in the standard, §9.2. An entry at a past sequence is judged
+   under the roster, the witness key, and the exit key of the state
+   before it, whenever it is made. So keys that once met the `policy`
+   rule, with the witness key or the exit key of that time, can later
+   freeze the group at that sequence or show a verifier on first
+   contact another chain. With the exit key they need no witness.
+   Rotating out a stolen key ends its use going forward and nothing
+   more. A sole founder who keeps the founding exit key can do this
+   alone, after handing the group to others. v1 states this and does
+   not mitigate it. The anchor is what removes it, which moves the
+   anchor up the order below.
 
 One rule sorts the options. Signing authority never needs a shared
 secret, because a list of signatures does the job. Only secrecy needs a
@@ -156,14 +173,21 @@ was a mistake waiting to happen.
 `ikp-o70` (the generic verifier's panic on a non-point actor key) is
 fixed, so it is no longer on this list.
 
-1. The verifier crate with filled vectors (`docs/standards/vectors/group-v1/`).
-   Everything else depends on it.
-2. Amend identikey-core's governance contract: four living requirements
-   and the ADR-013 text. The list is in the standard, §16. It can run
-   beside 1.
+1. The verifier crate with filled vectors. Built 2026-11-28 in change
+   `add-group-verifier`, which waits on the user's word on three of its
+   amendments before it folds.
+2. Amend identikey-core's governance contract. Drafted 2026-11-28 as
+   `align-governance-with-group-v1` in identikey-core: five modified
+   requirements, one added, and the ADR-013 text. It waits on a third
+   review and the user's read.
 3. Reissue `forgejo-ci-owner-v1` as a grant scope, with the ordered
    consume record. Mjolnir's owner binding waits on this.
 4. identikey-core: registrar, witness, the `ikey group` commands, and
    the approval ceremony. Step 2 above lands here, and the first group
    is founded.
 5. Step 3 above, as a protocol change.
+
+Not yet placed: the anchor. Fact 4 above makes it the only thing that
+removes the power of replaced keys, so it may belong before step 3.
+After the core change lands, the standard's §16 map needs bringing into
+line with it: the core reviews found the map generous in two rows.
