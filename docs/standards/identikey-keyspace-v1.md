@@ -5,7 +5,10 @@
 **Updated:** 2026-10-13 (`ikp-2l8`: `PublicKey.alg` `x25519`)
 **Does not implement:** a crate in this workspace. Ops ride
 [`identikey-log`](../../crates/identikey-log). First product consumer:
-identikey-core `guild-keyspaces` / Lightning Mesh (product word **guild**).
+identikey-core `guild-keyspaces` / Lightning Mesh, whose screens label a
+keyspace a **guild**. A keyspace is a shared-key lineage. The governed
+identity that word also names is a group
+([`identikey-group-v1.md`](identikey-group-v1.md)), a different object.
 **Does not specify:** FOKS servers, `user@host`, encrypted git, or FOKS KV.
 
 This is the protocol-tier answer to “how do several identikeys hold keys
