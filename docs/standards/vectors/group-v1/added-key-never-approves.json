@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "added-key-never-approves",
-  "covers": "A new owner's signature does not count toward `roster`. Key X added to owner A's seat does not count as A. A promotion signed with an old key is consent and approval.",
+  "covers": "A new owner's signature does not count toward `roster`. Key X added to owner A's seat does not count as A. A promotion signed with an old key that the member keeps is consent and approval.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {
@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -101,7 +102,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -124,7 +126,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -133,7 +136,7 @@
             "state_digest": "15abb12a794dd9bfe0d89b4288a07ad2fcabc4751547a2b607b1f31bcb62e70d",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710165656e7472795820940503eee708d7811ce725aa238f85ce88ce4a025f9611067af4bded9b426eb0"
           }
         }
       ]

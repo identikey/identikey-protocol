@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -93,7 +94,7 @@
               "current": true
             },
             "grant": null,
-            "stored": "a26176016468656164a363736571016474696d651a6b49d1e265656e74727958203e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b"
+            "stored": "a361760163746970a2637365710165656e74727958203e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b6468656164a363736571016474696d651a6b49d1e265656e74727958203e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b"
           }
         }
       ],
@@ -114,7 +115,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -129,7 +131,7 @@
               "current": true
             },
             "grant": null,
-            "stored": "a26176016468656164a363736571026474696d651a6b49d1e265656e7472795820ff2e87e6b0a31ddc51f5da4a1c2adc9f95dc6c90ce5a32c8af99aef5ce211881"
+            "stored": "a361760163746970a2637365710265656e7472795820ff2e87e6b0a31ddc51f5da4a1c2adc9f95dc6c90ce5a32c8af99aef5ce2118816468656164a363736571026474696d651a6b49d1e265656e7472795820ff2e87e6b0a31ddc51f5da4a1c2adc9f95dc6c90ce5a32c8af99aef5ce211881"
           }
         }
       ]
@@ -144,7 +146,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -153,7 +156,7 @@
             "state_digest": "4acdfe275d55583421e0607e410d6df18cf713aa0bc72d05d5f3d24e1ef0674a",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710265656e7472795820854284bfb36ad6df3f8ed96cb95a51671dc04266c9d23a6a33af09d0f16a03f7"
           }
         }
       ]

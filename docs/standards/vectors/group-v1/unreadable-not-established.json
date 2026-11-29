@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -101,7 +102,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -124,7 +126,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -133,7 +136,7 @@
             "state_digest": "1f0b1d04bfdd1cf0788172ea0aeb01de4c2abd4c9d4aa912153d7f37fd6c1917",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710365656e7472795820055cabaf8518ed71371597b38fde5c2c91b38e6d67d2982b00dc25a9d488b4a6"
           }
         }
       ]
@@ -148,7 +151,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -166,7 +170,8 @@
             "stored": "a1617601",
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -175,7 +180,7 @@
             "state_digest": "b2bc4946c11fbd631f29c206f72046e43e102de8c14d79fa469f69b5916ce72e",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710365656e7472795820ac5612e332e45d11d345f6881f3fb385f438b219cab3a2c1df9f40e0f20b98c5"
           }
         }
       ]
@@ -190,7 +195,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -208,7 +214,8 @@
             "stored": "a1617601",
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -217,7 +224,7 @@
             "state_digest": "b2bc4946c11fbd631f29c206f72046e43e102de8c14d79fa469f69b5916ce72e",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710365656e7472795820ac5612e332e45d11d345f6881f3fb385f438b219cab3a2c1df9f40e0f20b98c5"
           }
         }
       ]
@@ -232,7 +239,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "reject",
@@ -250,7 +258,8 @@
             "stored": "a1617601",
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -259,7 +268,7 @@
             "state_digest": "b2bc4946c11fbd631f29c206f72046e43e102de8c14d79fa469f69b5916ce72e",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710365656e7472795820ac5612e332e45d11d345f6881f3fb385f438b219cab3a2c1df9f40e0f20b98c5"
           }
         }
       ]

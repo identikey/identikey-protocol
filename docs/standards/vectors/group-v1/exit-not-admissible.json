@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "exit-not-admissible",
-  "covers": "An exit receipt on a roster entry, on a replacement that also changes a rule, and on a replacement that drops a standing grant. Pending.",
+  "covers": "An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {
@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "pending",
@@ -87,7 +88,7 @@
             "state_digest": "f9b1f656aa825ef9bb554b4331f52a48ea20a0a18f15ab6001de9f04b5d19fc0",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710065656e747279582027baa8d2af5b793d7b363f0f7071dc434b1b91b400c5409e995ac0e7c61d27e6"
           }
         }
       ]
@@ -102,7 +103,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "pending",
@@ -111,7 +113,7 @@
             "state_digest": "f9b1f656aa825ef9bb554b4331f52a48ea20a0a18f15ab6001de9f04b5d19fc0",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710065656e747279582027baa8d2af5b793d7b363f0f7071dc434b1b91b400c5409e995ac0e7c61d27e6"
           }
         }
       ]
@@ -126,7 +128,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "pending",
@@ -135,7 +138,7 @@
             "state_digest": "0ec34bba66c633221519944e955776e60eea66fb147117e994739b761f492286",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710165656e74727958206d8fda9a469b873c76d617eaaf4fe13110ff95e27f8cdd928761196dec0c8213"
           }
         }
       ]
@@ -150,7 +153,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "pending",
@@ -159,7 +163,33 @@
             "state_digest": "3440ada948075958d324a37abd5976f4b465c65056ccb8246fe72a4e0f1d4b59",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710065656e7472795820047b357475c6308ce5c258581c0bec6372b74966a576177ebdb1fd0594011d61"
+          }
+        }
+      ]
+    },
+    {
+      "name": "on a roster entry where the prior policy has no exit key",
+      "note": "`exit-absent` is only for a witness-only replacement (§17.1). Any other entry is `exit-not-admissible`.",
+      "steps": [
+        {
+          "input": {
+            "xid": "3d61e5c019f92c18e88991443d77b81cccc2dafa293073b27a8fbb777f2cadae",
+            "bundle": "a261760167656e747269657382a5626279677769746e657373626f705903b1d8c884d8c8d8c9a763686c63821b0000018bcfe568000064626f6479590248a56176016473616c74505a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a65737461746558203440ada948075958d324a37abd5976f4b465c65056ccb8246fe72a4e0f1d4b5966706f6c696379a4646d656368a464617574686971756f72756d2d763166616e63686f72646e6f6e6566736574746c656a7769746e6573732d76316772656c65617365646e6f6e656572756c6573a466706f6c696379a2616b0264726f6c65656f776e6572667265766f6b65a2616b0264726f6c65656f776e657266726f73746572a2616b0264726f6c65656f776e65726864656c6567617465a2616b0264726f6c65656f776e6572677769746e657373a1636b6579582097ffc883c80bee7237ef95d9b9b703d4ad63e60a21e605867682b75b8b3f43036a7669736962696c697479667075626c696366726f7374657283a36378696458200101010101010101010101010101010101010101010101010101010101010101646b6579738158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c65726f6c657381656f776e6572a36378696458200202020202020202020202020202020202020202020202020202020202020202646b6579738158208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b39465726f6c657381656f776e6572a36378696458200303030303030303030303030303030303030303030303030303030303030303646b657973815820ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d165726f6c657381656f776e6572646b696e646b67726f75702e666f756e6464747970656b62616c6c2e616374696f6e656163746f7258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c6d706172656e742d686173686573806e666f726d61742d76657273696f6e04a103d8c9d99c548202584035e78ab2d4c774e2e5da816aed78363887d97a38ced933c23c963c0ed621db6f1b030526fbcd63d145b599bec39c8e0fa9334c438506d91f9fabe9dddffe9003a103d8c9d99c5482025840ee7677642e9a449de5f366aa4b55ffd1fe21ecfb121c918309cc9d16b06be452e4d87ce72c0f7921ecca86b2ed9a8e0d07f7408fe575505dd63d1599d0974c0ea103d8c9d99c54820258400daf136292b38ec870258080eee0d43dd0640ccf8c144807afb7a66deaab980a555255bc4cc9dba6c310c66ede182d7e2152a91a08ba980384d8ae3a74717009646b6579738358208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c5820ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d158208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3946474696d651a6b3a8fc0677265636569707458406e5aa05d2541973d3fdad172b0c0bde582362db2650c4f5c77fa74f81a261b65eafa1561298871bfea81622d04c71e6dc64eacc2e47f06e6f09eda261f6c870fa56262796465786974626f7059024bd8c884d8c8d8c9a763686c63821b0000018bcfe568010064626f647958c0a5636578701a713fb30063736571016373657481a36378696458200404040404040404040404040404040404040404040404040404040404040404646b657973815820ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c65726f6c657381656f776e65726567726f757058203d61e5c019f92c18e88991443d77b81cccc2dafa293073b27a8fbb777f2cadae657374617465582088c7592ded8aae9e696c2caf6b9e2c1c58753e25370ad84ceeae16a77842a8f7646b696e646c67726f75702e726f7374657264747970656b62616c6c2e616374696f6e656163746f7258208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c6d706172656e742d686173686573815820047b357475c6308ce5c258581c0bec6372b74966a576177ebdb1fd0594011d616e666f726d61742d76657273696f6e04a103d8c9d99c548202584046c3cfcf6fb0c295d69cf83e8e29892c6c32504822d708b63aab122dc3dfbcb2efa481cb5f7d8cfff8d2dd0d9f82a86ec9a2abdb48a0953e6153866eb48c2c0aa103d8c9d99c54820258403847e368f21e18d1a21a6c69eaec22f20d5c25c74ea19bf1800b6850caca9c3ac990a0c466ec0de2b5d4a8e5ec9c1d152600ae0f2bfcde055435215f4fb75c0ca103d8c9d99c5482025840243faecd409c8058daf8b11590770c56f3102d4a41cb1178ae5b8838025dabcfbb17bf4b3ed81ba5badedfb8883c9bf2ad9ade6ef82c69cba2cf849311447500646b657973835820ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c58208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c58208139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b3946474696d651a6b3a8fc16772656365697074584008034f7dce03f0c2cee7c452c7743e57b87be719d8ea9ef0da1645b61309d40fd9fb4570ae47d221a42ea703024d60f69d84b5e207a94b72e2ed39e5484c8c0a",
+            "stored": null,
+            "now": 1800000000,
+            "nonce": null,
+            "grant": null,
+            "cap": null
+          },
+          "expect": {
+            "verdict": "pending",
+            "seq": 1,
+            "cause": "exit-not-admissible",
+            "state_digest": "3440ada948075958d324a37abd5976f4b465c65056ccb8246fe72a4e0f1d4b59",
+            "head": null,
+            "grant": null,
+            "stored": "a261760163746970a2637365710065656e7472795820047b357475c6308ce5c258581c0bec6372b74966a576177ebdb1fd0594011d61"
           }
         }
       ]
@@ -174,7 +204,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "pending",

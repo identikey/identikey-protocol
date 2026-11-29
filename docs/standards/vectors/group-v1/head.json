@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -93,7 +94,7 @@
               "current": true
             },
             "grant": null,
-            "stored": "a26176016468656164a363736571026474696d651a6b49d1e265656e7472795820cb9081385d27d222c04b9fffde2d5028d64f916e13f77bf4268ed66113d704bc"
+            "stored": "a361760163746970a2637365710265656e7472795820cb9081385d27d222c04b9fffde2d5028d64f916e13f77bf4268ed66113d704bc6468656164a363736571026474696d651a6b49d1e265656e7472795820cb9081385d27d222c04b9fffde2d5028d64f916e13f77bf4268ed66113d704bc"
           }
         }
       ],
@@ -114,7 +115,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -129,7 +131,7 @@
               "current": false
             },
             "grant": null,
-            "stored": "a26176016468656164a363736571016474696d651a6b49d1e265656e74727958206d8fda9a469b873c76d617eaaf4fe13110ff95e27f8cdd928761196dec0c8213"
+            "stored": "a361760163746970a2637365710265656e7472795820cb9081385d27d222c04b9fffde2d5028d64f916e13f77bf4268ed66113d704bc6468656164a363736571016474696d651a6b49d1e265656e74727958206d8fda9a469b873c76d617eaaf4fe13110ff95e27f8cdd928761196dec0c8213"
           }
         }
       ]

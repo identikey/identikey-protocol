@@ -78,7 +78,8 @@
             "stored": null,
             "now": 1800000000,
             "nonce": null,
-            "grant": null
+            "grant": null,
+            "cap": null
           },
           "expect": {
             "verdict": "accept",
@@ -87,7 +88,7 @@
             "state_digest": "d1d777c7728a984c5582ac964a5b2df8bf11e4460e0d9970758095ddba421fca",
             "head": null,
             "grant": null,
-            "stored": "a1617601"
+            "stored": "a261760163746970a2637365710065656e747279582031a02b55681be58279125be6d619f0e5a0cd9e2eff1ced9f5dd6eb4ede1cc260"
           }
         }
       ],
