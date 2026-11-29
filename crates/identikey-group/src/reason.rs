@@ -198,7 +198,8 @@ pub enum Reason {
     /// at the same sequence has one (§9): the rival is effective and the
     /// chain's entry is rejected.
     SiblingSettled,
-    /// The log does not extend the highest head stored for the group (§10).
+    /// The log does not extend the stored head, and the stored record holds
+    /// no tip (§10).
     HeadRollback,
     /// The head's sequence is past the last settled entry (§10).
     HeadPastChain,
@@ -212,6 +213,15 @@ pub enum Reason {
     HeadFuture,
     /// The verifier sent a nonce and the head does not carry it (§10).
     HeadNonce,
+    /// A member with more than 16 roles (§5.4).
+    LimitMemberRoles,
+    /// A `group.delegate` when 1,024 grants already stand (§5.4, §6).
+    LimitGrants,
+    /// The bundle does not have the stored tip entry at the tip's sequence
+    /// (§10).
+    TipRollback,
+    /// The bundle is over the cap the caller gave (§13).
+    BundleTooLarge,
 }
 
 impl Reason {
@@ -300,6 +310,10 @@ impl Reason {
         Reason::HeadSignature,
         Reason::HeadFuture,
         Reason::HeadNonce,
+        Reason::LimitMemberRoles,
+        Reason::LimitGrants,
+        Reason::TipRollback,
+        Reason::BundleTooLarge,
     ];
 
     /// The stable name a vector file uses for this reason.
@@ -388,6 +402,10 @@ impl Reason {
             Reason::HeadSignature => "head-signature",
             Reason::HeadFuture => "head-future",
             Reason::HeadNonce => "head-nonce",
+            Reason::LimitMemberRoles => "limit-member-roles",
+            Reason::LimitGrants => "limit-grants",
+            Reason::TipRollback => "tip-rollback",
+            Reason::BundleTooLarge => "bundle-too-large",
         }
     }
 

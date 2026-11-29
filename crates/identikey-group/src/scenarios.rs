@@ -472,8 +472,13 @@ pub fn founding_all(roster: &[Member], policy: &Policy, actor: u8) -> (SignedEnt
 /// The seed of a key made by [`key`]. Searches the seed space.
 pub fn seed_of(k: &Key) -> u8 { try_seed_of(k).expect("a key from a one-byte seed") }
 
-/// The seed of a key made by [`key`], if it is one.
-pub fn try_seed_of(k: &Key) -> Option<u8> { (0u8..=255).find(|s| key(*s) == *k) }
+/// The seed of a key made by [`key`], if it is one. The 256 keys are derived
+/// once.
+pub fn try_seed_of(k: &Key) -> Option<u8> {
+    static KEYS: std::sync::OnceLock<Vec<Key>> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(|| (0u8..=255).map(key).collect());
+    keys.iter().position(|x| x == k).map(|i| i as u8)
+}
 
 /// A founding case: one entry, its own XID.
 pub fn founding_case(slot: &'static str, name: &str, signed: &SignedEntry, expect: Expect) -> Case {
@@ -685,8 +690,11 @@ pub fn signed_entry_bytes() -> Vec<Case> {
     let mut reversed = sigs.clone();
     reversed.reverse();
     let eb = signed.content.entry_bytes();
+    // The keys follow the bytes, so only the order of the assertions is wrong.
+    let mut reversed_keys = signed.keys();
+    reversed_keys.reverse();
     let wrong_order =
-        Presentation { signed: entry::signed_entry_bytes(&eb, &reversed), keys: signed.keys() };
+        Presentation { signed: entry::signed_entry_bytes(&eb, &reversed), keys: reversed_keys };
     let repeated = Presentation {
         signed: entry::signed_entry_bytes(&eb, &[sigs[0], sigs[0], sigs[1], sigs[2]]),
         keys: signed.keys(),

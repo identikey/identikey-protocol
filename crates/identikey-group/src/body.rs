@@ -299,40 +299,51 @@ impl From<Reason> for Fault {
     fn from(r: Reason) -> Fault { Fault::Reject(r) }
 }
 
-/// §15: read `mech` and `visibility` of a policy before anything else in it,
-/// so that a later version's policy is unreadable and not malformed.
+/// The dCBOR of the v1 `mech` map, 59 bytes (§15).
+pub const V1_MECH_BYTES: [u8; 59] = [
+    0xa4, 0x64, 0x61, 0x75, 0x74, 0x68, 0x69, 0x71, 0x75, 0x6f, 0x72, 0x75, 0x6d, 0x2d, 0x76, 0x31,
+    0x66, 0x61, 0x6e, 0x63, 0x68, 0x6f, 0x72, 0x64, 0x6e, 0x6f, 0x6e, 0x65, 0x66, 0x73, 0x65, 0x74,
+    0x74, 0x6c, 0x65, 0x6a, 0x77, 0x69, 0x74, 0x6e, 0x65, 0x73, 0x73, 0x2d, 0x76, 0x31, 0x67, 0x72,
+    0x65, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x64, 0x6e, 0x6f, 0x6e, 0x65,
+];
+
+/// The value under a text key of a map, ignoring every other key, a key
+/// that is not text included.
+fn lookup<'a>(map: &'a Map, key: &str) -> Option<&'a CBOR> {
+    map.iter().find(|(k, _)| k.as_text() == Some(key)).map(|(_, v)| v)
+}
+
+/// §15: whether a `group.policy` (or founding) body is malformed,
+/// unreadable, or readable, decided before any other shape rule.
 ///
-/// Unreadable when `mech` has a slot v1 does not name, or a present slot or
-/// `visibility` holds anything other than its v1 text. A `policy` or `mech`
-/// that is not a map is malformed.
-pub(crate) fn classify_policy(policy: &CBOR) -> Result<(), Fault> {
-    let f = Fields::of(policy)?;
-    let mech = Fields::of(f.req("mech")?)?;
-    const SLOTS: [(&str, &str); 4] = [
-        ("auth", MECH_AUTH),
-        ("settle", MECH_SETTLE),
-        ("anchor", MECH_ANCHOR),
-        ("release", MECH_RELEASE),
-    ];
-    if mech.keys().any(|k| !SLOTS.iter().any(|(slot, _)| *slot == k)) {
+/// The verifier looks up `policy` in the body, then `mech` and `visibility`
+/// in it, each by its text key, and looks at nothing else. In order:
+///
+/// 1. The body is not a map, has no `policy`, or `policy` is not a map:
+///    malformed.
+/// 2. `mech` is present and its encoding is not [`V1_MECH_BYTES`], or
+///    `visibility` is present and is not the text `"public"`: unreadable.
+/// 3. `mech` or `visibility` is absent: malformed.
+/// 4. Otherwise readable.
+pub(crate) fn classify_body(body: &CBOR) -> Result<(), Fault> {
+    let body = body.as_map().ok_or(Reason::ShapeType)?;
+    let policy = lookup(body, "policy").ok_or(Reason::ShapeMissingKey)?;
+    let policy = policy.as_map().ok_or(Reason::ShapeType)?;
+    let mech = lookup(policy, "mech");
+    let visibility = lookup(policy, "visibility");
+    if mech.is_some_and(|m| m.to_cbor_data() != V1_MECH_BYTES) {
         return Err(Fault::Unreadable(Unreadable::Mechanism));
     }
-    for (slot, value) in SLOTS {
-        if let Some(v) = mech.get(slot)
-            && v.as_text() != Some(value)
-        {
-            return Err(Fault::Unreadable(Unreadable::Mechanism));
-        }
-    }
-    if let Some(v) = f.get("visibility")
-        && v.as_text() != Some(VISIBILITY)
-    {
+    if visibility.is_some_and(|v| v.as_text() != Some(VISIBILITY)) {
         return Err(Fault::Unreadable(Unreadable::Visibility));
+    }
+    if mech.is_none() || visibility.is_none() {
+        return Err(Fault::Reject(Reason::ShapeMissingKey));
     }
     Ok(())
 }
 
-/// The policy under v1 rules. Call [`classify_policy`] first.
+/// The policy under v1 rules. Call [`classify_body`] first.
 fn read_policy(policy: &CBOR) -> Result<Policy, Reason> {
     let f = Fields::of(policy)?;
     f.closed(&["mech", "rules", "witness", "exit", "visibility"])?;
@@ -429,13 +440,13 @@ fn read_digests(digests: &CBOR) -> Result<Vec<[u8; 32]>, Reason> {
 /// [`Reason::MechanismUnknown`]: a founding entry that is unreadable is a
 /// group the verifier rejects (§5.3, §15).
 pub(crate) fn read_found(body: &CBOR) -> Result<FoundBody, Reason> {
-    let f = Fields::of(body)?;
-    let policy = f.req("policy")?;
-    match classify_policy(policy) {
+    match classify_body(body) {
         Ok(()) => {}
         Err(Fault::Unreadable(_)) => return Err(Reason::MechanismUnknown),
         Err(Fault::Reject(r)) => return Err(r),
     }
+    let f = Fields::of(body)?;
+    let policy = f.req("policy")?;
     f.closed(&["v", "salt", "roster", "policy", "state"])?;
     if cbor::uint(f.req("v")?)? != 1 {
         return Err(Reason::ShapeVersion);
@@ -489,9 +500,9 @@ pub(crate) fn read_roster(body: &CBOR) -> Result<RosterBody, Reason> {
 
 /// The policy body, mechanism first (§15).
 pub(crate) fn read_policy_body(body: &CBOR) -> Result<PolicyBody, Fault> {
+    classify_body(body)?;
     let f = Fields::of(body)?;
     let policy = f.req("policy")?;
-    classify_policy(policy)?;
     f.closed(&["group", "seq", "exp", "policy", "keep", "state"])?;
     let c = read_common(&f)?;
     Ok(PolicyBody {
@@ -515,4 +526,18 @@ pub(crate) fn read_grant(body: &CBOR) -> Result<GrantBody, Reason> {
         grant: cbor::bytes32(f.req("grant")?)?,
         state: c.state,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_v1_mech_bytes_are_the_encoding_of_the_v1_map() {
+        assert_eq!(Mech::v1().to_cbor().to_cbor_data(), V1_MECH_BYTES.to_vec());
+        assert_eq!(
+            CBOR::from(VISIBILITY).to_cbor_data(),
+            vec![0x66, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63]
+        );
+    }
 }

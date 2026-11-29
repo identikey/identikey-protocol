@@ -22,6 +22,8 @@ use crate::{
 
 /// Most keys a member holds (§5.4).
 pub const MAX_MEMBER_KEYS: usize = 8;
+/// Most roles a member holds (§5.4).
+pub const MAX_MEMBER_ROLES: usize = 16;
 /// Most keys on a founding roster (§5.4).
 pub const MAX_FOUNDING_KEYS: usize = 64;
 /// Most signatures by old keys on an entry after the founding one (§5.4).
@@ -89,8 +91,11 @@ pub fn check_founding(xid: &[u8; 32], signed: &[u8], keys: &[Key]) -> Result<App
 /// hash. `keys` is one key per signature, in wire order.
 ///
 /// This is also the proposal check of §12: an unsettled proposal is its
-/// signed entry and its keys, checked against the state at the head. `Ok`
-/// means approved; it never means settled.
+/// signed entry and its keys, checked against the state at the head (the
+/// state and entry hash of an accepted verdict). `Ok` means **approved, not
+/// settled**: no receipt is read here, and an approved entry has no effect
+/// until it has a settlement record (§9). Use [`verify`](crate::verify())
+/// to decide what a log says.
 pub fn check_entry(
     xid: &[u8; 32],
     prior: &State,
@@ -131,6 +136,10 @@ impl Replay {
 /// Replay a chain from its founding entry (§6). A function of the entries
 /// alone: no clock, no receipt, no grant body. Two calls with the same input
 /// give the same states and digests.
+///
+/// Every step it returns is **approved, not settled**: replay reads no
+/// receipt, so [`Replay::state`] is not the group's state unless every entry
+/// also has a settlement record. Use [`verify`](crate::verify()) for that.
 ///
 /// Replay stops at the first rejected entry and returns that rejection, and
 /// stops at the first unreadable entry that passes §15 checks 1 to 3 and
@@ -361,20 +370,33 @@ fn unreadable(
         return Err(Reason::ParentMismatch);
     }
     // Check 2. A supplied key that is not old is not counted and not refused.
+    // The cheap parts come first, then the actor's own signature, and only
+    // then every other signature (review F3): a party without the
+    // proposer's key is stopped after one verification.
     if keys.len() != entry.signatures.len() {
         return Err(Reason::SignatureKeyCount);
     }
-    for (k, sig) in keys.iter().zip(&entry.signatures) {
-        let vk = k.v1()?;
-        if !key::verify_strict(&vk, &entry.sign_digest, sig) {
-            return Err(Reason::SignatureInvalid);
-        }
-    }
     no_key_twice(keys)?;
-    if prior.member_of(&Key::Ed25519(entry.actor)).is_none() {
+    let actor = Key::Ed25519(entry.actor);
+    if prior.member_of(&actor).is_none() {
         return Err(Reason::ActorNotMember);
     }
     actor_signed(&entry, keys)?;
+    let mut verifying = Vec::with_capacity(keys.len());
+    for k in keys {
+        verifying.push(k.v1()?);
+    }
+    let pairs = || verifying.iter().zip(keys).zip(&entry.signatures);
+    for ((vk, _), sig) in pairs().filter(|((_, k), _)| **k == actor) {
+        if !key::verify_strict(vk, &entry.sign_digest, sig) {
+            return Err(Reason::SignatureInvalid);
+        }
+    }
+    for ((vk, _), sig) in pairs().filter(|((_, k), _)| **k != actor) {
+        if !key::verify_strict(vk, &entry.sign_digest, sig) {
+            return Err(Reason::SignatureInvalid);
+        }
+    }
     // Check 3.
     if !quorum::met(&prior.policy.rules.policy, prior, &approvers(prior, keys)) {
         return Err(Reason::UnreadableNotApproved);
@@ -387,22 +409,25 @@ fn body_of(entry: &Entry) -> Result<CBOR, Reason> {
     cbor::decode(&entry.body).ok_or(Reason::BodyEncoding)
 }
 
-/// `Some` when a policy body names a mechanism or visibility v1 does not
-/// know. A body too malformed to say is left to the shape rules.
+/// `Some` when a policy body is unreadable by §15. A malformed one is left
+/// to the shape rules of step 3, where [`body::classify_body`] reports it
+/// first.
 fn policy_unreadable(body: &CBOR) -> Option<Unreadable> {
-    let fields = cbor::Fields::of(body).ok()?;
-    match body::classify_policy(fields.get("policy")?) {
+    match body::classify_body(body) {
         Err(Fault::Unreadable(why)) => Some(why),
         _ => None,
     }
 }
 
+/// The per-member limits of §5.4, on the members a body carries.
 fn member_key_limit(members: &[Member]) -> Result<(), Reason> {
     if members.iter().any(|m| m.keys.len() > MAX_MEMBER_KEYS) {
-        Err(Reason::LimitMemberKeys)
-    } else {
-        Ok(())
+        return Err(Reason::LimitMemberKeys);
     }
+    if members.iter().any(|m| m.roles.len() > MAX_MEMBER_ROLES) {
+        return Err(Reason::LimitMemberRoles);
+    }
+    Ok(())
 }
 
 fn no_key_twice(keys: &[Key]) -> Result<(), Reason> {

@@ -1,9 +1,20 @@
 //! What a verifier stores per group XID (§14), and its canonical bytes.
 //!
-//! The record has three parts, all kept with the same durability: the highest
-//! head accepted, a conflict verified (§9.3), and a sequence that could not be
-//! read (§15). The caller keys it by XID and persists [`Outcome::stored`]
-//! before acting on the verdict.
+//! The record has four parts, all kept with the same durability: the highest
+//! head accepted, the tip (the last settled entry of the longest chain
+//! verified, §10), a conflict verified (§9.3), and a sequence that could not
+//! be read (§15). The caller persists [`Outcome::stored`] before acting on
+//! the verdict.
+//!
+//! **One record per XID.** The bytes do not carry the XID (§14). The caller
+//! keeps one record per group XID and passes back to [`verify`] only the
+//! record it got for the same XID. A record passed for another XID is not
+//! detected, and its head, tip, conflict, or unsupported finding would be
+//! applied to the wrong group. A record that fails [`Stored::decode`] is
+//! damaged storage: do not treat it as "no record", which would silently
+//! make the call a first contact.
+//!
+//! [`verify`]: crate::verify()
 //!
 //! The bytes are one dCBOR map, closed, with the optional parts omitted when
 //! absent:
@@ -11,11 +22,12 @@
 //! ```text
 //! Stored := { "v": 1,
 //!             ? "head": { "seq": uint, "entry": bstr, "time": uint },
+//!             ? "tip": { "seq": uint, "entry": bstr },
 //!             ? "conflict": { "seq": uint, "entries": [bstr, bstr] },
 //!             ? "unsupported": uint }
 //! ```
 //!
-//! `entry` and each of `entries` are 32 bytes. `entries` holds the two entry
+//! Each `entry` and each of `entries` is 32 bytes. `entries` holds the two entry
 //! hashes in ascending byte order, distinct.
 //!
 //! [`Outcome::stored`]: crate::verify::Outcome::stored
@@ -30,6 +42,14 @@ pub struct StoredHead {
     pub seq: u64,
     pub entry_hash: [u8; 32],
     pub time: u64,
+}
+
+/// The tip (§10): the sequence and entry hash of the last settled entry of
+/// the longest chain verified for the group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StoredTip {
+    pub seq: u64,
+    pub entry_hash: [u8; 32],
 }
 
 /// A verified conflict (§9.3): the sequence and both entry hashes, ascending.
@@ -55,6 +75,7 @@ impl StoredConflict {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stored {
     pub head: Option<StoredHead>,
+    pub tip: Option<StoredTip>,
     pub conflict: Option<StoredConflict>,
     pub unsupported: Option<u64>,
 }
@@ -74,6 +95,12 @@ impl Stored {
             hm.insert("entry", CBOR::to_byte_string(h.entry_hash));
             hm.insert("time", h.time);
             m.insert("head", CBOR::from(hm));
+        }
+        if let Some(t) = &self.tip {
+            let mut tm = Map::new();
+            tm.insert("seq", t.seq);
+            tm.insert("entry", CBOR::to_byte_string(t.entry_hash));
+            m.insert("tip", CBOR::from(tm));
         }
         if let Some(c) = &self.conflict {
             let mut cm = Map::new();
@@ -99,7 +126,7 @@ impl Stored {
 
 fn read(value: &CBOR) -> Option<Stored> {
     let f = Fields::of(value).ok()?;
-    f.closed(&["v", "head", "conflict", "unsupported"]).ok()?;
+    f.closed(&["v", "head", "tip", "conflict", "unsupported"]).ok()?;
     if cbor::as_unsigned(f.get("v")?)? != 1 {
         return None;
     }
@@ -112,6 +139,17 @@ fn read(value: &CBOR) -> Option<Stored> {
                 seq: cbor::as_unsigned(h.get("seq")?)?,
                 entry_hash: cbor::bytes32(h.get("entry")?).ok()?,
                 time: cbor::as_unsigned(h.get("time")?)?,
+            })
+        }
+    };
+    let tip = match f.get("tip") {
+        None => None,
+        Some(t) => {
+            let t = Fields::of(t).ok()?;
+            t.closed(&["seq", "entry"]).ok()?;
+            Some(StoredTip {
+                seq: cbor::as_unsigned(t.get("seq")?)?,
+                entry_hash: cbor::bytes32(t.get("entry")?).ok()?,
             })
         }
     };
@@ -133,7 +171,7 @@ fn read(value: &CBOR) -> Option<Stored> {
         None => None,
         Some(u) => Some(cbor::as_unsigned(u)?),
     };
-    Some(Stored { head, conflict, unsupported })
+    Some(Stored { head, tip, conflict, unsupported })
 }
 
 #[cfg(test)]
@@ -147,6 +185,7 @@ mod tests {
         assert_eq!(Stored::decode(&empty.encode()), Ok(empty));
         let full = Stored {
             head: Some(StoredHead { seq: 9, entry_hash: [1; 32], time: 5 }),
+            tip: Some(StoredTip { seq: 10, entry_hash: [4; 32] }),
             conflict: Some(StoredConflict::new(3, [9; 32], [2; 32])),
             unsupported: Some(4),
         };

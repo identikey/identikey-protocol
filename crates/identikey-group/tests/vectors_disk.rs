@@ -66,8 +66,13 @@ fn every_case_on_disk_runs_through_verify() {
                     now: inp["now"].as_u64().unwrap(),
                     nonce: b32(&inp["nonce"]),
                     grant: bytes(&inp["grant"]),
+                    cap: inp["cap"].as_u64(),
                 };
-                if input.stored != prior {
+                if !inp["cap"].is_null() && input.cap.is_none() {
+                    failures.push(format!("{slot} / {name} / {i}: cap is not a number"));
+                }
+                // The first step's record is given: none, or one made by hand.
+                if i > 0 && input.stored != prior {
                     failures.push(format!(
                         "{slot} / {name} / {i}: stored input is not the prior step's"
                     ));

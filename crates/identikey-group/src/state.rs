@@ -12,6 +12,8 @@ use crate::{
 
 /// Most members a roster holds (§5.4).
 pub const MAX_MEMBERS: usize = 256;
+/// Most standing grants a state holds (§5.4).
+pub const MAX_GRANTS: usize = 1_024;
 
 /// `State` (§5): the group after an entry is applied.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -141,6 +143,9 @@ pub(crate) fn apply_policy(prior: &State, b: &PolicyBody) -> Result<State, Reaso
 pub(crate) fn apply_delegate(prior: &State, b: &GrantBody) -> Result<State, Reason> {
     if prior.grants.contains(&b.grant) {
         return Err(Reason::DelegateStanding);
+    }
+    if prior.grants.len() >= MAX_GRANTS {
+        return Err(Reason::LimitGrants);
     }
     let mut grants = prior.grants.clone();
     grants.push(b.grant);

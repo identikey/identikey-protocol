@@ -93,13 +93,14 @@ fn garbage_never_panics() {
 // ---------------------------------------------------------------------------
 
 use identikey_group::{
-    stored::{Stored, StoredConflict, StoredHead},
+    stored::{Stored, StoredConflict, StoredHead, StoredTip},
     vectors, verify, Input,
 };
 
 fn run(xid: [u8; 32], bundle: &[u8], stored: Option<&Stored>, now: u64, grant: Option<&[u8]>) {
     for nonce in [None, Some([0u8; 32])] {
-        let _ = verify(&Input { xid, bundle, stored, now, nonce, grant });
+        let _ = verify(&Input { xid, bundle, stored, now, nonce, grant, cap: None });
+        let _ = verify(&Input { xid, bundle, stored, now, nonce, grant, cap: Some(100) });
     }
 }
 
@@ -119,6 +120,7 @@ fn sample(step: usize) -> Vec<vectors::VInput> {
 fn mutated_bundles_never_panic() {
     let stored = Stored {
         head: Some(StoredHead { seq: 2, entry_hash: [7; 32], time: 9 }),
+        tip: Some(StoredTip { seq: 3, entry_hash: [8; 32] }),
         conflict: None,
         unsupported: None,
     };
@@ -148,6 +150,7 @@ fn mutated_bundles_never_panic() {
 fn mutated_stored_records_never_panic() {
     let full = Stored {
         head: Some(StoredHead { seq: u64::MAX, entry_hash: [1; 32], time: u64::MAX }),
+        tip: Some(StoredTip { seq: u64::MAX, entry_hash: [5; 32] }),
         conflict: Some(StoredConflict::new(u64::MAX, [3; 32], [2; 32])),
         unsupported: Some(0),
     };

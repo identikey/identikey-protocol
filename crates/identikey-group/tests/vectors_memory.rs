@@ -6,7 +6,7 @@ use identikey_group::vectors;
 #[test]
 fn every_slot_of_section_17_has_a_file_with_cases() {
     let files = vectors::files();
-    assert_eq!(files.len(), 74);
+    assert_eq!(files.len(), 83);
     for f in &files {
         assert!(!f.cases.is_empty(), "{} has no case", f.slot);
         let mut names = std::collections::BTreeSet::new();
@@ -41,7 +41,7 @@ fn a_wrong_expectation_is_caught() {
         VVerdict::Reject { seq: None, reason: Reason::HeadNonce, history: None };
     assert!(vectors::run_case(f.slot, &bad).is_err());
     let mut bad = good.clone();
-    bad.steps[0].expect.stored = vectors::stored(None, None, Some(1));
+    bad.steps[0].expect.stored = vectors::stored(None, None, None, Some(1));
     assert!(vectors::run_case(f.slot, &bad).is_err());
     let mut bad = f.cases[1].clone();
     if let VVerdict::Accept { head: Some(h), .. } = &mut bad.steps[0].expect.verdict {

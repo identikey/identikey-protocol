@@ -72,10 +72,11 @@ pub enum SettleFault {
     ReceiptInvalid,
     /// The receipt's time is later than the entry's `exp` (§8.6).
     ReceiptExpired,
-    /// An exit receipt where the prior policy has no `exit` key (§9.4).
+    /// An exit receipt on a witness-only replacement whose prior policy has
+    /// no `exit` key (§9.4).
     ExitAbsent,
-    /// An exit receipt on an entry other than a witness-only replacement
-    /// (§9.4).
+    /// An exit receipt on an entry other than a witness-only replacement,
+    /// the founding entry included (§9.4).
     ExitNotAdmissible,
 }
 
@@ -148,13 +149,14 @@ pub fn settles(
         (By::Witness, None) => &applied.state.policy.witness,
         (By::Exit, None) => return Err(SettleFault::ExitNotAdmissible),
         (By::Exit, Some(p)) => {
-            let exit = p.policy.exit.as_ref().ok_or(SettleFault::ExitAbsent)?;
+            // Admissibility first: `exit-absent` is only for a witness-only
+            // replacement whose prior policy has no exit key (§17.1).
             if applied.kind != crate::entry::Kind::Policy
                 || !witness_only_replacement(p, &applied.state)
             {
                 return Err(SettleFault::ExitNotAdmissible);
             }
-            exit
+            p.policy.exit.as_ref().ok_or(SettleFault::ExitAbsent)?
         }
     };
     if !receipt_verifies(key, xid, applied.seq, applied.entry_hash(), receipt) {

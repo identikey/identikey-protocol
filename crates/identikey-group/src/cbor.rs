@@ -9,9 +9,12 @@ use dcbor::{CBORCase, Map, CBOR};
 
 use crate::reason::Reason;
 
-/// Deepest nesting any v1 structure needs is 6. Anything past this is not a
-/// group entry or body.
-const MAX_DEPTH: usize = 16;
+/// The nesting limit of §5.4, for a body, a grant body, and a bundle. Depth
+/// is counted as §5.4 says: a scalar is 0, an array or map is 1 plus its
+/// deepest element (1 when empty), and a tag is 1 plus what it tags. The walk
+/// below keeps one open entry per enclosing array, map, or tag, so the number
+/// of open entries while an item is read is that item's depth contribution.
+pub(crate) const MAX_DEPTH: usize = 16;
 
 /// Decode one deterministic CBOR item, refusing deep nesting, lengths past
 /// the end of the input, trailing bytes, and anything `dcbor` refuses.
@@ -195,6 +198,26 @@ mod tests {
         let mut ok = vec![0x81u8; 5];
         ok.push(0x00);
         assert!(decode(&ok).is_some());
+    }
+
+    #[test]
+    fn depth_is_counted_as_section_5_4_counts_it() {
+        // An integer inside 16 arrays has depth 16 and is within the limit;
+        // inside 17 it has depth 17.
+        let inside = |n: usize| [vec![0x81u8; n], vec![0x00]].concat();
+        assert!(decode(&inside(16)).is_some());
+        assert!(decode(&inside(17)).is_none());
+        // An empty array has depth 1: 15 arrays around one empty array is 16.
+        assert!(decode(&[vec![0x81u8; 15], vec![0x80]].concat()).is_some());
+        assert!(decode(&[vec![0x81u8; 16], vec![0x80]].concat()).is_none());
+        // {"a": [[1]]} has depth 3; a tag counts 1.
+        assert!(decode(&[0xa1, 0x61, 0x61, 0x81, 0x81, 0x01]).is_some());
+        let tagged = |n: usize| [vec![0xc1u8; n], vec![0x00]].concat();
+        assert!(decode(&[vec![0x81u8; 15], tagged(1)].concat()).is_some());
+        assert!(decode(&[vec![0x81u8; 16], tagged(1)].concat()).is_none());
+        // A map's keys count as elements: 15 arrays around {[0]: 0} is 17.
+        assert!(decode(&[vec![0x81u8; 14], vec![0xa1, 0x81, 0x00, 0x00]].concat()).is_some());
+        assert!(decode(&[vec![0x81u8; 15], vec![0xa1, 0x81, 0x00, 0x00]].concat()).is_none());
     }
 
     #[test]

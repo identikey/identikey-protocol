@@ -81,7 +81,7 @@ pub use quorum::MAX_RULE_NEED;
 pub use reason::{Reason, Rejected, Unreadable};
 pub use settle::{By, Receipt, SettleFault};
 pub use state::State;
-pub use stored::{Stored, StoredConflict, StoredError, StoredHead};
+pub use stored::{Stored, StoredConflict, StoredError, StoredHead, StoredTip};
 pub use verify::{
     verify, Accepted, Conflict, HeadView, Input, Outcome, Pending, Rejection, Verdict,
 };

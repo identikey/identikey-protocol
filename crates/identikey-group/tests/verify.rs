@@ -19,6 +19,7 @@ fn check_entry_is_the_proposal_check_against_the_state_at_the_head() {
         now: vectors::NOW,
         nonce: None,
         grant: None,
+        cap: None,
     });
     let Verdict::Accept(a) = &out.verdict else { panic!("{:?}", out.verdict) };
     assert!(a.head.is_some_and(|h| h.current));
@@ -37,7 +38,7 @@ fn check_entry_is_the_proposal_check_against_the_state_at_the_head() {
 
 #[test]
 fn the_outcome_record_is_the_input_record_when_nothing_is_learned() {
-    let stored = Stored::decode(&vectors::stored(Some((0, [9; 32], 1)), None, None)).unwrap();
+    let stored = Stored::decode(&vectors::stored(Some((0, [9; 32], 1)), None, None, None)).unwrap();
     let out = verify(&Input {
         xid: [0; 32],
         bundle: &[0xa0],
@@ -45,6 +46,7 @@ fn the_outcome_record_is_the_input_record_when_nothing_is_learned() {
         now: 0,
         nonce: None,
         grant: Some(&[0xa0]),
+        cap: None,
     });
     assert!(matches!(out.verdict, Verdict::Reject(r) if r.reason == Reason::BundleShape));
     assert_eq!(out.stored, stored);

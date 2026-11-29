@@ -81,8 +81,9 @@ pub(crate) fn guard(
 
 /// Acceptance (§8.5).
 ///
-/// A member who gains a role signs with at least one of its keys: a key it
-/// held before the entry or holds after it. Then every added key signs.
+/// A member who gains a role signs with at least one key it holds after the
+/// entry. A key the same entry removes from it still approves as an old key
+/// (§4.4) and is not its consent. Then every added key signs.
 /// `prior` is `None` for the founding entry, where every member gains every
 /// role it holds.
 pub(crate) fn acceptance(
@@ -97,9 +98,7 @@ pub(crate) fn acceptance(
         if !gains {
             continue;
         }
-        let signed = signers
-            .iter()
-            .any(|k| member.keys.contains(k) || before.is_some_and(|b| b.keys.contains(k)));
+        let signed = signers.iter().any(|k| member.keys.contains(k));
         if !signed {
             return Err(Reason::AcceptanceMemberUnsigned);
         }
