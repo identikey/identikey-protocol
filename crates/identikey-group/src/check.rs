@@ -23,7 +23,7 @@ use crate::{
 /// Most keys a member holds (§5.4).
 pub const MAX_MEMBER_KEYS: usize = 8;
 /// Most roles a member holds (§5.4).
-pub const MAX_MEMBER_ROLES: usize = 16;
+pub const MAX_MEMBER_ROLES: usize = 64;
 /// Most keys on a founding roster (§5.4).
 pub const MAX_FOUNDING_KEYS: usize = 64;
 /// Most signatures by old keys on an entry after the founding one (§5.4).

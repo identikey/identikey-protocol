@@ -213,7 +213,7 @@ pub enum Reason {
     HeadFuture,
     /// The verifier sent a nonce and the head does not carry it (§10).
     HeadNonce,
-    /// A member with more than 16 roles (§5.4).
+    /// A member with more than 64 roles (§5.4).
     LimitMemberRoles,
     /// A `group.delegate` when 1,024 grants already stand (§5.4, §6).
     LimitGrants,

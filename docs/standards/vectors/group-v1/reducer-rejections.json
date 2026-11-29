@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "reducer-rejections",
-  "covers": "One case per rejection in §6, and one per shape rule in §5.2.",
+  "covers": "One case per rejection in §6, and one per shape rule in §5.2. Step 2 before step 3 for `group` and `seq` (§14): a `group` of 31 bytes beside a wrong `seq`, a wrong `group` beside a `seq` that is text, and a wrong `group` beside a key that is not text each report the step 2 name. The right `group` and `seq` beside a key that is not text is `shape-unknown-key`.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {

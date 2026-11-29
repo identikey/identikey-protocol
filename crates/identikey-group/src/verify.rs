@@ -11,39 +11,49 @@
 //! are taken in order for every entry, and the first that fails is
 //! reported.
 //!
-//! 1. A bundle over the caller's cap is rejected before it is read (§13).
-//! 2. Decode the bundle (§13).
-//! 3. Walk `entries` from sequence 0 (§14 steps 1 to 8, §15). The walk stops
+//! 1. A bundle over the caller's cap is rejected before it is read, and a
+//!    bundle that does not decode shows nothing (§13).
+//! 2. Walk `entries` from sequence 0 (§14 steps 1 to 8, §15). The walk stops
 //!    at the first entry that is rejected, pending, or unreadable; entries
 //!    after it are not read. Each rival is checked against the state at its
 //!    parent as soon as the chain's entry at the rival's sequence is known
-//!    (§13). A rejected chain is a rejected bundle and its later rivals are
-//!    not read.
+//!    (§13). A rejected chain shows nothing, whatever its rivals hold.
+//! 3. Which evidence counts (§9.2). The chain reaches the record when it has
+//!    the stored tip among its settled entries (with no tip, the stored
+//!    head's entry; with neither, always). A chain that does not reach the
+//!    record shows no finding. In one that does, each rival below the end of
+//!    the chain gets the second check against the end state, and one that is
+//!    retired evidence is ignored.
 //! 4. New conflict and unsupported findings are merged into the stored
 //!    record, both kinds kept, each replacing the stored one only when
-//!    lower. If the record then holds either, it governs the verdict (§9.3,
-//!    §15) and nothing later runs: not the tip, not the head. Bytes that
-//!    are over the cap or not a bundle, and a chain rejected at an entry,
-//!    show nothing and come here with the record as it was.
-//! 5. A settled rival where the chain is pending rejects the chain (§13).
-//! 6. The bundle must have the stored tip (§10); with no stored tip, it must
-//!    extend the stored head. Then the bundle's head is checked.
-//! 7. The verdict; on accept or pending the head and the tip are stored when
+//!    lower.
+//! 5. If the record then holds either, it governs the verdict (§9.3, §15) and
+//!    nothing later runs. Bytes that are over the cap or not a bundle, and a
+//!    chain rejected at an entry, come here with the record as it was.
+//! 6. A settled rival where the chain is pending rejects the chain (§13).
+//! 7. The bundle must have the stored tip, in its chain or as the rival that
+//!    extends it (§10); with no stored tip, it must extend the stored head.
+//! 8. The bundle's head is checked.
+//! 9. The verdict; on accept or pending the head and the tip are stored when
 //!    higher; a grant body is checked only on accept (§11).
 //!
 //! The verifier keeps one state at a time, plus a small summary per entry
-//! (its entry hash and the witness key in force after it), and the states
-//! at the few sequences a verdict reports.
+//! (its entry hash and the witness key in force after it), the states at the
+//! few sequences a verdict reports, and for each rival that passed its first
+//! check what the second check needs (§9.2): the key that settled it and,
+//! per rule, the approvals that counted.
 
 use std::collections::BTreeMap;
 
 use crate::{
+    body::Rule,
     bundle::{self, RawSettled},
     check::{check_entry, check_founding, Applied, Checked, UnreadableEntry},
-    entry::Entry,
+    entry::{Entry, Kind},
     grant::{self, GrantCheck, Refusal},
     head::{self, Head},
     key::{self, Key},
+    quorum,
     reason::{Reason, Rejected},
     settle::{self, By, Receipt, SettleFault},
     state::State,
@@ -227,7 +237,7 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         Err(reason) => return rejected(input, stored_in, &none, Rejection::new(None, reason)),
     };
 
-    // Step 3: the chain, and the rivals beside it.
+    // Step 2: the chain, and the rivals beside it.
     let want = [
         stored_in.conflict.and_then(|c| c.seq.checked_sub(1)),
         stored_in.unsupported.and_then(|u| u.checked_sub(1)),
@@ -237,20 +247,32 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         return rejected(input, stored_in, &w.captures, Rejection::new(Some(seq), reason));
     }
 
-    // Step 4 (§14.1 step 3): merge. The bundle's conflict is the one at the
-    // lowest sequence, its pair the two lowest entry hashes there; it is kept
-    // whatever the unsupported sequence. It replaces a stored conflict only
-    // when lower. The lowest unsupported sequence likewise.
-    let conflict = w.conflicts.iter().copied().min_by_key(|c| (c.seq, c.entries));
+    // Step 3: which evidence counts (§9.2). The chain reaches the record when
+    // it has the stored tip among its settled entries, or with no tip the
+    // stored head's entry; a record with neither is reached by every chain.
+    let hash_at = |seq: u64| link_at(&w.links, seq).map(|l| l.entry_hash);
+    let reaches = match (stored_in.tip, stored_in.head) {
+        (Some(t), _) => hash_at(t.seq) == Some(t.entry_hash),
+        (None, Some(h)) => hash_at(h.seq) == Some(h.entry_hash),
+        (None, None) => true,
+    };
+    let f = findings(&w, reaches);
+
+    // Step 4: merge. The bundle's conflict is the one at the lowest sequence,
+    // its pair the two lowest entry hashes there; it is kept whatever the
+    // unsupported sequence. It replaces a stored conflict only when lower.
+    // The lowest unsupported sequence likewise.
+    let conflict = f.conflicts.iter().copied().min_by_key(|c| (c.seq, c.entries));
     let mut stored = stored_in;
     if let Some(c) = conflict
         && stored.conflict.is_none_or(|s| c.seq < s.seq)
     {
         stored.conflict = Some(c);
     }
-    if let Some(u) = w.unsupported {
+    if let Some(u) = f.unsupported {
         stored.unsupported = min_opt(stored.unsupported, u);
     }
+    // Step 5.
     if let Some((verdict, refusal)) = governed(&stored, &w.captures) {
         return Outcome {
             verdict,
@@ -259,16 +281,15 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         };
     }
 
-    // Step 5.
-    if let Some(seq) = w.sibling {
+    // Step 6.
+    if let Some(seq) = f.sibling {
         let r = Rejection::new(Some(seq), Reason::SiblingSettled);
         return rejected(input, stored, &w.captures, r);
     }
 
-    // Step 6: the stored tip, or with no tip the stored head (§10).
-    let hash_at = |seq: u64| link_at(&w.links, seq).map(|l| l.entry_hash);
+    // Step 7: the stored tip, or with no tip the stored head (§10).
     if let Some(t) = stored.tip {
-        let has = hash_at(t.seq) == Some(t.entry_hash) || w.ext == Some((t.seq, t.entry_hash));
+        let has = hash_at(t.seq) == Some(t.entry_hash) || f.ext.contains(&(t.seq, t.entry_hash));
         if !has {
             let r = Rejection::new(None, Reason::TipRollback);
             return rejected(input, stored, &w.captures, r);
@@ -279,10 +300,11 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         let r = Rejection::new(None, Reason::HeadRollback);
         return rejected(input, stored, &w.captures, r);
     }
+    // Step 8.
     let accepting = matches!(w.stop, Stop::End);
     let head = match &bundle.head {
         None => None,
-        Some(h) => match check_head(input, &w.links, h, accepting && w.ext.is_none()) {
+        Some(h) => match check_head(input, &w.links, h, accepting && f.ext.is_empty()) {
             Ok(view) => Some(view),
             Err(reason) => {
                 return rejected(input, stored, &w.captures, Rejection::new(None, reason));
@@ -290,7 +312,7 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         },
     };
 
-    // Step 7: the verdict; the head and tip are stored when higher.
+    // Step 9: the verdict; the head and tip are stored when higher.
     if let Some(v) = head {
         let new = StoredHead { seq: v.seq, entry_hash: v.entry_hash, time: v.time };
         if stored.head.is_none_or(|s| (new.seq, new.time) > (s.seq, s.time)) {
@@ -302,7 +324,10 @@ pub fn verify(input: &Input<'_>) -> Outcome {
         entry_hash: l.entry_hash,
     });
     let tip = match w.stop {
-        Stop::End => w.ext.map(|(seq, entry_hash)| StoredTip { seq, entry_hash }).or(last_link),
+        Stop::End => match f.ext.as_slice() {
+            [(seq, entry_hash)] => Some(StoredTip { seq: *seq, entry_hash: *entry_hash }),
+            _ => last_link,
+        },
         _ => last_link,
     };
     if let Some(t) = tip
@@ -335,8 +360,11 @@ pub fn verify(input: &Input<'_>) -> Outcome {
             Outcome { verdict, grant: input.grant.map(|_| refused(Refusal::LogPending)), stored }
         }
         // Not reachable: `entries` is never empty, an ended walk has a last
-        // entry, an unsupported stop is stored above and governs, and a
-        // rejected walk returned early. Refuse rather than assume.
+        // entry, a rejected walk returned early, and an unsupported stop
+        // either made a finding that governs (step 5) or belongs to a chain
+        // that does not reach the record, which step 7 refused: its chain
+        // lacks the tip, and a rival beside an unreadable entry does not
+        // extend the chain. Refuse rather than assume.
         _ => {
             let r = Rejection::new(None, Reason::BundleShape);
             rejected(input, stored_in, &none, r)
@@ -390,16 +418,145 @@ enum Stop {
 /// What the walk found.
 struct Walked {
     links: Vec<Link>,
-    /// The state after the last settled entry.
+    /// The state after the last settled entry: the end state (§9.2).
     last: Option<Snap>,
     stop: Stop,
     captures: Captures,
+    /// The sequence of the chain's own unreadable entry, when the walk
+    /// stopped at one that passed the four checks of §15.
+    unsupported: Option<u64>,
+    /// The rivals that passed their first check, by sequence.
+    rivals: Vec<RivalsAt>,
+}
+
+/// The rivals at one sequence that passed every check against the state at
+/// their parent (§13, §15). The second check (§9.2) waits for the end state.
+struct RivalsAt {
+    seq: u64,
+    /// What the chain has at `seq`.
+    at: At,
+    /// Settled readable rivals.
+    settled: Vec<Evidence>,
+    /// Unreadable rivals that pass the four checks of §15.
+    unreadable: Vec<Evidence>,
+}
+
+/// What the second check of §9.2 needs from a rival that passed its first.
+struct Evidence {
+    entry_hash: [u8; 32],
+    /// The receipt's label and the key it verified under.
+    by: By,
+    settled_by: Key,
+    /// Every rule the rival had to meet at its parent.
+    rules: Vec<Recheck>,
+}
+
+/// One rule a rival met, as the second check counts it again.
+struct Recheck {
+    role: String,
+    /// The members the rule needs, from the state before the rival.
+    needed: u64,
+    /// The approvals that counted for the rule: a member that held the role
+    /// before the rival, and the key it signed with.
+    approvals: Vec<([u8; 32], Key)>,
+}
+
+impl Recheck {
+    fn new(prior: &State, rule: &Rule, keys: &[Key]) -> Recheck {
+        let needed = rule.k.needed(prior.holders(&rule.role).count());
+        let approvals = keys
+            .iter()
+            .filter_map(|k| {
+                prior.member_of(k).filter(|m| m.holds(&rule.role)).map(|m| (m.xid, k.clone()))
+            })
+            .collect();
+        Recheck { role: rule.role.clone(), needed, approvals }
+    }
+
+    /// Met again in `end` counting only live approvals: the member is still
+    /// a member, holds the key that signed, and holds the role. A member
+    /// counts once.
+    fn live(&self, end: &State) -> bool {
+        let mut live: Vec<[u8; 32]> = self
+            .approvals
+            .iter()
+            .filter(|(xid, k)| {
+                end.member(xid).is_some_and(|m| m.keys.contains(k) && m.holds(&self.role))
+            })
+            .map(|(xid, _)| *xid)
+            .collect();
+        live.sort_unstable();
+        live.dedup();
+        u64::try_from(live.len()).unwrap_or(u64::MAX) >= self.needed
+    }
+}
+
+impl Evidence {
+    /// The second check (§9.2): the settling key is in office in the end
+    /// state, and every rule is met again by live approvals. `false` is
+    /// retired evidence.
+    fn holds_at(&self, end: &State) -> bool {
+        let in_office = match self.by {
+            By::Witness => end.policy.witness == self.settled_by,
+            By::Exit => end.policy.exit.as_ref() == Some(&self.settled_by),
+        };
+        in_office && self.rules.iter().all(|r| r.live(end))
+    }
+}
+
+/// What the bundle shows once step 3 has decided which evidence counts.
+struct Findings {
+    conflicts: Vec<StoredConflict>,
     /// The lowest sequence found unsupported, in `entries` or in `rival`.
     unsupported: Option<u64>,
-    conflicts: Vec<StoredConflict>,
+    /// The lowest sequence where a settled rival sits beside a pending entry.
     sibling: Option<u64>,
-    /// A settled rival that extends the chain: its sequence and entry hash.
-    ext: Option<(u64, [u8; 32])>,
+    /// Settled rivals that extend the chain: sequence and entry hash.
+    ext: Vec<(u64, [u8; 32])>,
+}
+
+/// §14.1 step 3 and what follows from it. `reaches` is whether the chain
+/// reaches the stored record; without it the bundle shows no finding, and
+/// its rivals still count for `sibling-settled` and the tip.
+fn findings(w: &Walked, reaches: bool) -> Findings {
+    let mut f =
+        Findings { conflicts: Vec::new(), unsupported: None, sibling: None, ext: Vec::new() };
+    if reaches && let Some(u) = w.unsupported {
+        f.unsupported = Some(u);
+    }
+    let end = w.last.as_ref().map(|l| &l.state);
+    for set in &w.rivals {
+        // Below the end: the rival's sequence is not past the last settled
+        // entry. Only such a rival gets the second check, and only in a
+        // chain that reaches the record (a chain that does not shows no
+        // finding, and a rival that is not below the end needs none).
+        let below = end.filter(|e| reaches && set.seq <= e.seq);
+        let counts = |e: &&Evidence| below.is_none_or(|end| e.holds_at(end));
+        let mut settled: Vec<[u8; 32]> =
+            set.settled.iter().filter(counts).map(|e| e.entry_hash).collect();
+        if let At::Settled(h) = set.at {
+            settled.push(h);
+        }
+        settled.sort_unstable();
+        settled.dedup();
+        if reaches {
+            if set.unreadable.iter().any(|e| counts(&e)) {
+                f.unsupported = Some(f.unsupported.map_or(set.seq, |u| u.min(set.seq)));
+            }
+            if let [a, b, ..] = settled.as_slice() {
+                f.conflicts.push(StoredConflict::new(set.seq, *a, *b));
+                continue;
+            }
+        }
+        match (set.at, settled.is_empty()) {
+            (At::Pending(_), false) => {
+                f.sibling = Some(f.sibling.map_or(set.seq, |s| s.min(set.seq)));
+            }
+            (At::Nothing, false) => f.ext.extend(settled.iter().map(|h| (set.seq, *h))),
+            _ => {}
+        }
+    }
+    f
 }
 
 fn link_at(links: &[Link], seq: u64) -> Option<&Link> {
@@ -444,9 +601,7 @@ fn walk(
         stop: Stop::End,
         captures: Captures::new(),
         unsupported: None,
-        conflicts: Vec::new(),
-        sibling: None,
-        ext: None,
+        rivals: Vec::new(),
     };
     for (i, s) in entries.iter().enumerate() {
         let seq = u64::try_from(i).unwrap_or(u64::MAX);
@@ -493,7 +648,8 @@ fn walk(
                     return w;
                 }
                 w.stop = Stop::Unsupported;
-                found_unsupported(&mut w, u.seq, &prev);
+                w.unsupported = Some(u.seq);
+                capture(&mut w.captures, &prev);
                 (At::Unsupported(u.entry.entry_hash), None)
             }
         };
@@ -586,12 +742,9 @@ fn push(w: &mut Walked, a: Applied, want: [Option<u64>; 2]) {
     w.last = Some(snap);
 }
 
-/// An unsupported finding at `seq`, with the predecessor's state as history.
-fn found_unsupported(w: &mut Walked, seq: u64, prior: &Snap) {
-    if w.unsupported.is_none_or(|u| seq < u) {
-        w.unsupported = Some(seq);
-        w.captures.entry(prior.state.seq).or_insert_with(|| prior.copy());
-    }
+/// Keep the state a finding beside or after `prior` would report.
+fn capture(captures: &mut Captures, prior: &Snap) {
+    captures.entry(prior.state.seq).or_insert_with(|| prior.copy());
 }
 
 /// The chain's entry at a rival's sequence.
@@ -606,7 +759,9 @@ enum At {
 
 /// §13: the rivals whose parent is the entry `prior` is the state after,
 /// each checked exactly as a chain entry against that state. `seq` is their
-/// sequence and `at` what the chain has there.
+/// sequence and `at` what the chain has there. A rival that passes is kept
+/// with what the second check of §9.2 needs; that check, and what the rivals
+/// show, wait for the end of the walk.
 fn rivals_at(
     w: &mut Walked,
     xid: &[u8; 32],
@@ -620,7 +775,7 @@ fn rivals_at(
         At::Settled(h) | At::Pending(h) | At::Unsupported(h) => Some(h),
         At::Nothing => None,
     };
-    let mut settled: Vec<[u8; 32]> = Vec::new();
+    let mut set = RivalsAt { seq, at, settled: Vec::new(), unreadable: Vec::new() };
     for (r, hash) in rivals {
         if Some(*hash) == own {
             continue;
@@ -629,34 +784,59 @@ fn rivals_at(
         match check_entry(xid, &prior.state, &prior.entry_hash, &r.op, &keys) {
             Err(_) => {}
             Ok(Checked::Applied(a)) => {
-                if settle::settles(xid, Some(&prior.state), &a, &r.receipt).is_ok() {
-                    settled.push(a.entry.entry_hash);
+                if settle::settles(xid, Some(&prior.state), &a, &r.receipt).is_ok()
+                    && let Some(e) = applied_evidence(&prior.state, &a, &keys, r.receipt.by)
+                {
+                    set.settled.push(e);
                 }
             }
             Ok(Checked::Unreadable(u)) => {
                 if established(xid, &prior.state, &u, &r.receipt) {
-                    found_unsupported(w, seq, prior);
+                    let policy =
+                        Recheck::new(&prior.state, &prior.state.policy.rules.policy, &keys);
+                    set.unreadable.push(Evidence {
+                        entry_hash: u.entry.entry_hash,
+                        by: By::Witness,
+                        settled_by: prior.state.policy.witness.clone(),
+                        rules: vec![policy],
+                    });
                 }
             }
         }
     }
-    // An established unreadable entry and a settled entry beside it are not
-    // a conflict with each other; two settled entries there still are
-    // (§14.1 step 3). The chain's own entry joins only when it is settled.
-    if let At::Settled(h) = at {
-        settled.push(h);
+    if !set.settled.is_empty() || !set.unreadable.is_empty() {
+        capture(&mut w.captures, prior);
+        w.rivals.push(set);
     }
-    settled.sort_unstable();
-    settled.dedup();
-    match (settled.as_slice(), at) {
-        ([a, b, ..], _) => {
-            w.conflicts.push(StoredConflict::new(seq, *a, *b));
-            w.captures.entry(prior.state.seq).or_insert_with(|| prior.copy());
+}
+
+/// The second-check record of a settled readable rival: the key its receipt
+/// verified under, the rule for its kind, and for a roster entry each rule
+/// the role and key guard added (§8.3, §9.2). `None` only if the key or the
+/// rule is missing, which a rival that settled cannot be.
+fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<Evidence> {
+    let rules = &prior.policy.rules;
+    let settled_by = match by {
+        By::Witness => prior.policy.witness.clone(),
+        By::Exit => prior.policy.exit.clone()?,
+    };
+    let kind_rule = match a.kind {
+        Kind::Roster => &rules.roster,
+        Kind::Policy => &rules.policy,
+        Kind::Delegate => rules.delegate.as_ref()?,
+        Kind::Revoke => rules.revoke.as_ref()?,
+        Kind::Found => return None,
+    };
+    let mut checks = vec![Recheck::new(prior, kind_rule, keys)];
+    if a.kind == Kind::Roster {
+        let affected = quorum::affected_roles(prior, &a.state);
+        for (_, rule) in rules.iter() {
+            if affected.contains(&rule.role) {
+                checks.push(Recheck::new(prior, rule, keys));
+            }
         }
-        ([_], At::Pending(_)) => w.sibling = Some(w.sibling.map_or(seq, |s| s.min(seq))),
-        ([one], At::Nothing) => w.ext = Some((seq, *one)),
-        _ => {}
     }
+    Some(Evidence { entry_hash: a.entry.entry_hash, by, settled_by, rules: checks })
 }
 
 /// §15 check 4: a receipt by the witness of the policy before the entry, over

@@ -296,7 +296,7 @@
     },
     {
       "name": "one bundle with an established unreadable rival at 2 and a conflict at 4",
-      "note": "Added beyond the row: the conflict above the unsupported sequence is still stored (§14.1 step 3).",
+      "note": "Added beyond the row: the conflict above the unsupported sequence is still stored (§14.1 step 4).",
       "steps": [
         {
           "input": {

@@ -672,7 +672,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("exit-receipt", "A witness-only replacement settled by the exit key. Accepted, and later heads are by the new witness."),
     ("exit-not-admissible", "An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending."),
     ("exit-is-witness", "A policy whose exit key is its witness key. Rejected."),
-    ("exit-conflict", "An exit races a settled ordinary entry. Two exits. Conflict."),
+    ("exit-conflict", "The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and nothing is stored. Two exits at one sequence. Conflict."),
     ("witness-is-member-key", "A policy whose witness key is a member key. Rejected."),
     ("head", "Transcript bytes and a valid head."),
     ("head-rollback", "A stored head at 9 and a stored tip at 9, a log ending at 7. Refused for the tip. A stored record with a head at 9 and no tip, a log ending at 7. Refused for the head."),
@@ -683,7 +683,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("head-old-still-stored", "A verified head at 9 that is too old to authorize, then a log ending at 7. Refused."),
     ("head-retired-witness", "A head by a replaced witness over the old prefix, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused."),
     ("chain-longer-wins", "Two valid chains, one extending the other. The longer is used. After the longer has been verified, the shorter is refused, with a head and with none."),
-    ("tip-stored", "A revocation at 2 verified with a head over 1, so the stored head is at 1 and the stored tip at 2. Then the log ending at 1 with the same head. Refused, and the grant is not live. A longer log verified with no head, then the shorter. Refused. A pending entry at 3 stores the tip at 2. A rejected bundle leaves the tip as it was."),
+    ("tip-stored", "A revocation at 2 verified with a head over 1, so the stored head is at 1 and the stored tip at 2. Then the log ending at 1 with the same head. Refused, and the grant is not live. A longer log verified with no head, then the shorter. Refused. A pending entry at 3 stores the tip at 2. A rejected bundle leaves the tip as it was. A record given by the caller that holds a tip and nothing else: the log that has that entry is accepted, and a valid chain that lacks it is refused."),
     ("grant-live", "Body, digest, window, and head age all good."),
     ("grant-refused", "Altered body, another group's XID, outside the window, head too old, shape broken, an extra top-level key, a non-canonical body."),
     ("grant-head-age-limit", "Computed age 60 passes `head_age` 60. Age 61 fails."),
@@ -692,7 +692,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("grant-kept", "A policy change with `keep`. Still live."),
     ("grant-reissued", "Delegated, revoked, delegated again. Standing."),
     ("state-digest-mismatch", "A wrong `state` with valid signatures and receipt. Rejected."),
-    ("reducer-rejections", "One case per rejection in §6, and one per shape rule in §5.2."),
+    ("reducer-rejections", "One case per rejection in §6, and one per shape rule in §5.2. Step 2 before step 3 for `group` and `seq` (§14): a `group` of 31 bytes beside a wrong `seq`, a wrong `group` beside a `seq` that is text, and a wrong `group` beside a key that is not text each report the step 2 name. The right `group` and `seq` beside a key that is not text is `shape-unknown-key`."),
     ("mechanism-unknown", "A founding policy with another `settle` value. Rejected."),
     ("threshold-form-unknown", "A `k` that is not a number, `majority`, or `all`. Rejected."),
     ("unreadable-established", "An unknown kind at sequence 3, approved under `policy` and settled. State at 2, nothing authorized, and still nothing when later given the shorter log with a fresh head. A grant standing at 2 is refused."),
@@ -700,17 +700,19 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("unreadable-rival", "An established unreadable entry as a rival beside a readable settled entry at the same sequence. Unsupported, stored, in both delivery orders. It is not ignored as a failed rival and is not a conflict. An unreadable rival that is not established, for want of a witness receipt and for want of approvals. Ignored: accept, and nothing is stored."),
     ("unreadable-policy", "A policy entry with an unknown `settle` value and an undefined key. Unreadable, not malformed. An unknown `visibility` likewise. A `mech` with a fifth slot, with a slot left out, with a key that is not text, and one that is not a map. Each unreadable. An unknown `visibility` with `mech` absent. Unreadable. A key that is not text in the body beside an unknown `settle` value. Unreadable. `mech` absent with `visibility` `public`, `visibility` absent with the v1 `mech`, and `policy` absent. Each malformed: rejected, nothing stored."),
     ("anchor-adoption", "An established policy entry at sequence 5 with another `anchor` value. Stops at 4, stored, nothing authorized."),
-    ("limits", "65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 16 roles, accepted, and with 17, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that."),
+    ("limits", "65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 64 roles, accepted, and with 65, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that."),
     ("bundle-gap", "Entries 0, 1, 3. Rejected."),
     ("rival-ignored", "A rival whose receipt is by another key. The chain is reported as without it. A rival whose parent is not an entry of the chain, and a rival with no parent. Ignored."),
     ("rival-extends", "Entries 0 to 1 with a fresh head over 1, and as a rival the settled revocation at 2. Accept at 1, the head is not current, the grant is not live, and the tip is stored at 2. The same bundle again gives the same result. The bundle without the rival is then refused. An established unreadable entry at 2 as the rival. Unsupported, stored."),
     ("rival-two-settled", "The chain's entry at 1 pending, and two different settled rivals at 1. Conflict, stored. Two different settled rivals at the sequence after the last entry. Conflict, stored, state at the last entry."),
     ("grant-pending", "An entry pending at 3, a grant standing at 2, a fresh head over 2. Pending, the head is not current, and the grant is not live. The bundle that ends at 2 with the same head. Accept, and the grant is live."),
-    ("replaced-keys", "The example of §9.2. A second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival against a stored head and tip at 5. Conflict at 1, stored. An unknown-kind entry made the same way. Unsupported at 1, stored. A witness-only replacement at 1 with a receipt by the exit key of that time. Conflict at 1. Their own chain from sequence 1 with a fresh head, on first contact. Accept, and the real log is then refused. The same chain against a stored tip at 5. Refused. The second entry with no receipt. Ignored."),
-    ("tip-then-conflict", "Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Conflict at 2, stored, and not refused for the tip. The same second bundle without R. Refused for the tip, and nothing is stored. Entries 0 to 1 with R and E both as rivals. Conflict at 2, stored."),
+    ("replaced-keys", "The example of §9.2. Against a stored head and tip at 5, with the log to 5: a second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival. Retired evidence: accept at 5, and nothing is stored. An unknown-kind entry made the same way. The same. A witness-only replacement at 1 signed by the dropped owners' keys with a receipt by the exit key, which is still in office. Retired evidence, for the approvals. The second entry beside the log ending at 1, against the same record. Refused for the tip, and nothing is stored. Their own chain from sequence 1 against the same record. Refused. On first contact: the log ending at 1 with the second entry as a rival. Conflict at 1, stored, and the log to 5 given afterwards is still conflict. The unknown-kind entry the same way. Unsupported at 1, stored. Their own chain with a fresh head. Accept, and the real log is then refused. The second entry with no receipt. Ignored."),
+    ("tip-then-conflict", "Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Refused for the tip, and nothing is stored. The same without R. Refused for the tip. Entries 0 to 2 with R at 2, and E as a rival. Conflict at 2, stored. Entries 0 to 1 with R and E both as rivals, against the stored tip at R. Accept at 1, the head is not current, and nothing is stored. The same bundle with no record. Conflict at 2, stored."),
     ("record-both-findings", "A stored record with a conflict at 3 and an unsupported sequence of 5. Conflict at 3. With a conflict at 5 and an unsupported sequence of 3. Unsupported at 3. With both at 4. Unsupported at 4. Each the same for a valid bundle, for bytes that are not a bundle, and for a bundle over the cap, and the record is stored unchanged. One bundle that shows a conflict at 2 and an established unreadable rival at 4. Both stored, and conflict at 2 is the verdict."),
     ("finding-replaces-lower", "A stored conflict at 4. A bundle that shows a conflict at 2. The stored pair is replaced, and conflict at 2 is the verdict. A bundle that shows a conflict at 6, and one that shows another pair at 4. The stored pair is kept. A stored unsupported sequence of 4 and an established unreadable rival at 2. Replaced by 2. One at 6. Kept at 4. Three settled entries at one sequence in one bundle. The pair stored is the two lowest entry hashes, in either order of `rival`."),
-    ("finding-before-tip", "A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry. Conflict at 2, stored, though the bundle lacks the tip. The same log with an established unreadable rival at 2. Unsupported at 2, stored. The first bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A log ending at 3 with no finding. Refused for the tip. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored."),
+    ("finding-needs-tip", "A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry, signed by keys in office at 3. No finding: refused for the tip, and nothing is stored. The same log with an established unreadable rival at 2. Refused for the tip. A log whose entries 0 to 3 are settled and whose entry at 4 is unreadable and passes the four checks. Refused for the tip. The log to 5 with the settled rival at 2. Conflict at 2, stored. That bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A record with a head at 5 and no tip, and the log ending at 3 with the settled rival at 2. Refused for the head, and nothing is stored. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored."),
+    ("retired-witness", "A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and nothing is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check."),
+    ("retired-approvals", "Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence."),
     ("replay-no-clock", "One bundle replayed at two times. Same state digests."),
 ];
 
@@ -799,7 +801,9 @@ pub fn slot_cases(slot: &str) -> Vec<VCase> {
         "tip-then-conflict" => tip_then_conflict(),
         "record-both-findings" => record_both_findings(),
         "finding-replaces-lower" => finding_replaces_lower(),
-        "finding-before-tip" => finding_before_tip(),
+        "finding-needs-tip" => finding_needs_tip(),
+        "retired-witness" => retired_witness(),
+        "retired-approvals" => retired_approvals(),
         other => panic!("no slot {other}"),
     }
 }
@@ -1544,7 +1548,8 @@ fn exit_is_witness() -> Vec<VCase> {
 fn exit_conflict() -> Vec<VCase> {
     let g = three_owners(2);
     let (d, _) = g.delegate(grant(1), A, &[A, B]);
-    let (w, _) = replacement(&g, WITNESS2);
+    let (w, ws) = replacement(&g, WITNESS2);
+    let gw = g.clone().then((w.clone(), ws));
     let (w2, _) = replacement(&g, WITNESS3);
     let xd = settle_entry(&g.xid, &d, 1, Rcpt::witness(WITNESS, 1));
     let xw = settle_entry(&g.xid, &w, 1, Rcpt::exit(EXIT, 1));
@@ -1566,8 +1571,9 @@ fn exit_conflict() -> Vec<VCase> {
         VCase::one(
             "the same race delivered the other way",
             VInput::new(g.xid, chain(&xw, &xd)),
-            ex(conflict(&g, hd, hw), stored(None, None, Some((1, hd, hw)), None)),
-        ),
+            acc(&gw, None),
+        )
+        .note("The exit entry is in the chain and replaces W. The ordinary entry beside it was settled by W, which is not the witness in the end state: retired evidence (§9.2). Accept, and no conflict is stored; the record holds the accepted chain's tip."),
         VCase::one(
             "two exits",
             VInput::new(g.xid, chain(&xw, &xw2)),
@@ -1904,6 +1910,11 @@ fn tip_stored() -> Vec<VCase> {
     rejected3.push(settle_entry(&g2.xid, &bad3, 3, Rcpt::witness(WITNESS, 3)));
     let g3 = g2.clone().then(g2.delegate(grant(3), A, &[A, B]));
     let t2 = stored(None, tip(&g2), None, None);
+    // A record the caller gives that holds the tip at 3 and nothing else, and
+    // a valid chain that has another entry at 3.
+    let given = stored(None, tip(&d5[3]), None, None);
+    let other = d5[2].clone().then(d5[2].delegate(grant(9), A, &[A, B]));
+    let other = other.clone().then(other.delegate(grant(10), A, &[A, B]));
     vec![
         VCase::steps(
             "a revocation at 2 verified with a head over 1, then the log ending at 1",
@@ -1942,6 +1953,18 @@ fn tip_stored() -> Vec<VCase> {
                 (VInput::new(g3.xid, bundle(&g3, None)), acc(&g3, None)),
             ],
         ),
+        VCase::one(
+            "a record given by the caller with only a tip, then the log that has that entry",
+            VInput::new(d5[5].xid, bundle(&d5[5], None)).record(given.clone()),
+            acc(&d5[5], None),
+        )
+        .note("The record is made by hand: a tip at 3 that the caller learned from a source it trusts, and nothing else (§9.2). The log to 5 has that entry and is accepted; the tip moves to 5."),
+        VCase::one(
+            "a record given by the caller with only a tip, then a valid chain that lacks it",
+            VInput::new(other.xid, bundle(&other, None)).record(given.clone()),
+            ex(reject(None, Reason::TipRollback), given),
+        )
+        .note("A valid chain to 4 with another entry at 3. Refused for the tip, and the record is unchanged."),
     ]
 }
 
@@ -2640,39 +2663,51 @@ fn replaced_keys() -> Vec<VCase> {
     let fork = || VInput::new(f2.xid, bundle(&f2, Some(fh)));
     let fst = stored(stored_head(&fh), tip(&f2), None, None);
     let hs = sib.content.entry_hash();
+    // The log ending at 1, with a rival beside its entry at 1.
+    let short = |r: Settled| VInput::new(g1.xid, bundle_of(settled(&g1), vec![r], None));
+    let retired = |r: Settled| (with(r), ex(accept(&g5, Some(vh5)), st5.clone()));
+    let c1 = stored(None, None, Some((1, real1, hs)), None);
     vec![
         VCase::steps(
             "a second entry at 1 by the dropped owners and the replaced witness",
-            vec![
-                first.clone(),
-                (with(xsib), ex(conflict(&g0, real1, hs), stored(stored_head(&h5), tip(&g5), Some((1, real1, hs)), None))),
-            ],
+            vec![first.clone(), retired(xsib.clone())],
         )
-        .note("A's and B's old keys met 2 of owner at 1, and W was the witness there (§9.2). The stored head and tip at 5 do not stop the freeze."),
+        .note("A's and B's old keys met 2 of owner at 1, and W was the witness there. Against the log to 5 the rival is below the end and gets the second check: W is not the witness at 5, and A and B are not members. Retired evidence: accept at 5, and the record is unchanged (§9.2)."),
         VCase::steps(
             "an unknown-kind entry at 1 made the same way",
-            vec![first.clone(), (with(xunk), ex(unsupported(&g0), stored(stored_head(&h5), tip(&g5), None, Some(1))))],
+            vec![first.clone(), retired(xunk.clone())],
+        )
+        .note("Retired evidence like the readable one: not established, nothing stored (§9.2, §15)."),
+        VCase::steps(
+            "a witness-only replacement at 1 with a receipt by the exit key, still in office",
+            vec![first.clone(), retired(xwex)],
+        )
+        .note("X is still the exit key at 5, so the settling key is in office. The policy rule 2 of owner needs two live approvals, and neither A nor B is a member at 5: retired evidence, for the approvals (§9.2)."),
+        VCase::steps(
+            "the second entry beside the log ending at 1, against a stored tip at 5",
+            vec![first.clone(), (short(xsib.clone()), ex(reject(None, Reason::TipRollback), st5.clone()))],
+        )
+        .note("In the log ending at 1, W, A, and B are all in office. Its chain lacks the stored tip, so it shows no finding and is refused for the tip (§9.2, §14.1)."),
+        VCase::steps(
+            "their own chain against a stored tip at 5",
+            vec![first.clone(), (fork(), ex(reject(None, Reason::TipRollback), st5.clone()))],
         ),
         VCase::steps(
-            "a witness-only replacement at 1 with a receipt by the exit key of that time",
+            "on first contact, the log ending at 1 with the second entry, then the log to 5",
             vec![
-                first.clone(),
-                (
-                    with(xwex),
-                    ex(
-                        conflict(&g0, real1, wex.content.entry_hash()),
-                        stored(stored_head(&h5), tip(&g5), Some((1, real1, wex.content.entry_hash())), None),
-                    ),
-                ),
+                (short(xsib.clone()), ex(conflict(&g0, real1, hs), c1.clone())),
+                (real(), ex(conflict(&g0, real1, hs), c1)),
             ],
+        )
+        .note("A verifier with no record has verified no replacement: the conflict is stored. The log to 5 given afterwards does not lift it; a stored finding stays (§9.2, §9.3)."),
+        VCase::one(
+            "on first contact, the log ending at 1 with the unknown-kind entry",
+            short(xunk),
+            ex(unsupported(&g0), stored(None, None, None, Some(1))),
         ),
         VCase::steps(
             "their own chain from 1 on first contact, then the real log",
             vec![(fork(), acc(&f2, Some((&fh, vfh)))), (real(), ex(reject(None, Reason::TipRollback), fst))],
-        ),
-        VCase::steps(
-            "their own chain against a stored tip at 5",
-            vec![first.clone(), (fork(), ex(reject(None, Reason::TipRollback), st5.clone()))],
         ),
         VCase::steps(
             "the second entry with no settlement record",
@@ -2891,16 +2926,16 @@ fn limits() -> Vec<VCase> {
         keys: vec![key(D)],
         roles: (1..=n).map(|i| format!("r{i:02}")).collect(),
     };
-    let (e17, _) = g.roster(Some(vec![with_roles(17)]), None, A, &[A, B, D]);
+    let (e65, _) = g.roster(Some(vec![with_roles(65)]), None, A, &[A, B, D]);
     cases.push(wrap(
         &g.clone()
-            .then(g.roster(Some(vec![with_roles(16)]), None, A, &[A, B, D]))
-            .accepted(s, "a member with 16 roles"),
+            .then(g.roster(Some(vec![with_roles(64)]), None, A, &[A, B, D]))
+            .accepted(s, "a member with 64 roles"),
     ));
     cases.push(wrap(&g.rejected(
         s,
-        "a member with 17 roles",
-        Presentation::of(&e17),
+        "a member with 65 roles",
+        Presentation::of(&e65),
         Reason::LimitMemberRoles,
     )));
     // Standing grants.
@@ -3055,13 +3090,19 @@ fn tip_then_conflict() -> Vec<VCase> {
     let c1 = c[1].clone();
     let (r, hr) = side(&c1, 20);
     let (e, he) = side(&c1, 21);
+    // The chain with E at 2, and the chain with R at 2.
     let ce = c1.clone().then(c1.delegate(grant(21), A, &[A, B]));
-    let t_r = stored(None, Some((2, hr)), None, None);
+    let cr = c1.clone().then(c1.delegate(grant(20), A, &[A, B]));
+    let (h1, vh1) = fresh_head(&c1, WITNESS);
+    let mut not_current = vh1;
+    not_current.current = false;
+    let t_r = stored(stored_head(&h1), Some((2, hr)), None, None);
     let first = (
-        VInput::new(c1.xid, bundle_of(settled(&c1), vec![r.clone()], None)),
-        ex(accept(&c1, None), t_r.clone()),
+        VInput::new(c1.xid, bundle_of(settled(&c1), vec![r.clone()], Some(h1))),
+        ex(accept(&c1, Some(not_current)), t_r.clone()),
     );
-    let _ = e;
+    let both = || bundle_of(settled(&c1), vec![r.clone(), e.clone()], Some(h1));
+    let cf = (2, he, hr);
     vec![
         VCase::steps(
             "a stored tip from a rival, then a different entry there with the rival",
@@ -3069,21 +3110,38 @@ fn tip_then_conflict() -> Vec<VCase> {
                 first.clone(),
                 (
                     VInput::new(c1.xid, bundle_of(settled(&ce), vec![r.clone()], None)),
-                    ex(conflict(&c1, he, hr), stored(None, Some((2, hr)), Some((2, he, hr)), None)),
+                    ex(reject(None, Reason::TipRollback), t_r.clone()),
                 ),
             ],
         )
-        .note("Both records are in the bundle and verified in this call: conflict at 2, merged before the tip is checked (§14.1)."),
+        .note("The chain does not reach the record: its entry at 2 is E and the tip is R. A tip carried only as a rival is not reached, so the bundle shows no finding and is refused for the tip; nothing is stored (§14.1)."),
         VCase::steps(
             "a stored tip from a rival, then a different entry there without the rival",
-            vec![first, (VInput::new(c1.xid, bundle(&ce, None)), ex(reject(None, Reason::TipRollback), t_r))],
+            vec![first.clone(), (VInput::new(c1.xid, bundle(&ce, None)), ex(reject(None, Reason::TipRollback), t_r.clone()))],
         )
         .note("The stored tip is a hash, never one of the two records of a conflict (§14.1). Refused for the tip, nothing stored."),
+        VCase::steps(
+            "a stored tip from a rival, then the rival in the chain and the other entry as a rival",
+            vec![
+                first.clone(),
+                (
+                    VInput::new(c1.xid, bundle_of(settled(&cr), vec![e.clone()], None)),
+                    ex(conflict(&c1, he, hr), stored(stored_head(&h1), Some((2, hr)), Some(cf), None)),
+                ),
+            ],
+        )
+        .note("The chain reaches the record. E is below the end and passes the second check against the state after R: conflict at 2, stored (§9.2, §14.1)."),
+        VCase::steps(
+            "a stored tip from a rival, then both entries at 2 as rivals",
+            vec![first, (VInput::new(c1.xid, both()), ex(accept(&c1, Some(not_current)), t_r))],
+        )
+        .note("The tip is carried only as a rival, so the chain does not reach the record and the bundle shows no finding. At step 7 it has the tip as the rival that extends the chain: accept at 1, the head not current, nothing stored (§14.1)."),
         VCase::one(
-            "both entries at 2 as rivals",
-            VInput::new(c1.xid, bundle_of(settled(&c1), vec![r, side(&c1, 21).0], None)),
-            ex(conflict(&c1, he, hr), stored(None, None, Some((2, he, hr)), None)),
-        ),
+            "both entries at 2 as rivals with no record",
+            VInput::new(c1.xid, both()),
+            ex(conflict(&c1, he, hr), stored(None, None, Some(cf), None)),
+        )
+        .note("A record with no tip and no head is reached by every chain: conflict at 2, stored."),
     ]
 }
 
@@ -3132,7 +3190,7 @@ fn record_both_findings() -> Vec<VCase> {
                 VInput::new(c1.xid, bundle_of(settled(&c[4]), vec![u2, s4], None)),
                 ex(unsupported(&c1), stored(None, None, Some((4, c[4].last, h4)), Some(2))),
             )
-            .note("Added beyond the row: the conflict above the unsupported sequence is still stored (§14.1 step 3).")
+            .note("Added beyond the row: the conflict above the unsupported sequence is still stored (§14.1 step 4).")
         },
         {
             let mut uchain = settled(&c[2]);
@@ -3208,7 +3266,7 @@ fn finding_replaces_lower() -> Vec<VCase> {
     ]
 }
 
-fn finding_before_tip() -> Vec<VCase> {
+fn finding_needs_tip() -> Vec<VCase> {
     let c = delegates(5);
     let (h5, vh5) = fresh_head(&c[5], WITNESS);
     let first = (VInput::new(c[5].xid, bundle(&c[5], Some(h5))), acc(&c[5], Some((&h5, vh5))));
@@ -3217,45 +3275,54 @@ fn finding_before_tip() -> Vec<VCase> {
     let log3 = |rival: Vec<Settled>, head: Option<Head>| {
         VInput::new(c[3].xid, bundle_of(settled(&c[3]), rival, head))
     };
+    let log5 = |head: Option<Head>| {
+        VInput::new(c[5].xid, bundle_of(settled(&c[5]), vec![s2.clone()], head))
+    };
     let cf = stored(stored_head(&h5), tip(&c[5]), Some((2, c[2].last, h2)), None);
-    let bad_head = head(STRANGER, &c[3].xid, 3, c[3].last, FRESH, [0; 32]);
+    let bad_head = head(STRANGER, &c[5].xid, 5, c[5].last, FRESH, [0; 32]);
     let (bad3, _) = c[2].delegate(grant(3), A, &[A]);
     let mut rejected = settled(&c[2]);
     rejected.push(settle_entry(&c[2].xid, &bad3, 3, Rcpt::witness(WITNESS, 3)));
+    let mut u4 = settled(&c[3]);
+    u4.push(side_unreadable(&c[3]));
+    let hand = stored(stored_head(&h5), None, None, None);
     vec![
         VCase::steps(
             "a stored tip at 5, then a log ending at 3 with a settled rival at 2",
-            vec![
-                first.clone(),
-                (log3(vec![s2.clone()], None), ex(conflict(&c[1], c[2].last, h2), cf.clone())),
-            ],
+            vec![first.clone(), (log3(vec![s2.clone()], None), ex(reject(None, Reason::TipRollback), st5.clone()))],
         )
-        .note("The conflict is merged and governs before the tip is checked (§14.1)."),
+        .note("The rival is signed by A and B and settled by W, all in office at 3 and at 5. The chain lacks the stored tip, so the bundle shows no finding: refused for the tip, nothing stored (§9.2, §14.1)."),
         VCase::steps(
             "a stored tip at 5, then the same log with an established unreadable rival at 2",
             vec![
                 first.clone(),
-                (
-                    log3(vec![side_unreadable(&c[1])], None),
-                    ex(unsupported(&c[1]), stored(stored_head(&h5), tip(&c[5]), None, Some(2))),
-                ),
+                (log3(vec![side_unreadable(&c[1])], None), ex(reject(None, Reason::TipRollback), st5.clone())),
             ],
         ),
         VCase::steps(
-            "a stored tip at 5, then the conflict with a head whose signature is bad",
+            "a stored tip at 5, then entries 0 to 3 and an established unreadable entry at 4",
             vec![
                 first.clone(),
-                (log3(vec![s2.clone()], Some(bad_head)), ex(conflict(&c[1], c[2].last, h2), cf)),
+                (VInput::new(c[3].xid, bundle_of(u4, vec![], None)), ex(reject(None, Reason::TipRollback), st5.clone())),
             ],
         )
-        .note("The head is not checked under a finding."),
+        .note("The walk stops at the unreadable entry, and the chain does not reach the tip: no unsupported sequence, and the bundle is refused at step 7 (§14.1)."),
         VCase::steps(
-            "a stored tip at 5, then a log ending at 3 with no finding",
-            vec![
-                first.clone(),
-                (log3(vec![], None), ex(reject(None, Reason::TipRollback), st5.clone())),
-            ],
-        ),
+            "a stored tip at 5, then the log to 5 with the settled rival at 2",
+            vec![first.clone(), (log5(None), ex(conflict(&c[1], c[2].last, h2), cf.clone()))],
+        )
+        .note("The chain reaches the record, and the rival passes the second check against the state at 5: conflict at 2, stored."),
+        VCase::steps(
+            "a stored tip at 5, then that bundle with a head whose signature is bad",
+            vec![first.clone(), (log5(Some(bad_head)), ex(conflict(&c[1], c[2].last, h2), cf))],
+        )
+        .note("The head is not checked under a finding."),
+        VCase::one(
+            "a stored head at 5 and no tip, then a log ending at 3 with the settled rival at 2",
+            log3(vec![s2.clone()], None).record(hand.clone()),
+            ex(reject(None, Reason::HeadRollback), hand),
+        )
+        .note("The record is made by hand. The stored head's entry is not in the chain, so the bundle shows no finding and is refused for the head (§14.1)."),
         VCase::steps(
             "a stored tip at 5, then a rejected entry at 3 and a settled rival at 2",
             vec![
@@ -3269,6 +3336,163 @@ fn finding_before_tip() -> Vec<VCase> {
         .note(
             "A chain rejected at an entry shows nothing: its rivals are not merged (§14.1 step 2).",
         ),
+    ]
+}
+
+/// A second key seed for member B, for re-keying.
+const B2: u8 = 102;
+
+/// Two steps: `c` alone, then `c` with `r` as a rival. `found` is the
+/// conflict the second step shows, as the state before it and the two entry
+/// hashes, or `None` for retired evidence: accept, and the record unchanged.
+fn beside(name: &str, c: &Chain, r: Settled, found: Option<(&Chain, [u8; 32], [u8; 32])>) -> VCase {
+    let second = match found {
+        None => acc(c, None),
+        Some((prior, a, b)) => {
+            ex(conflict(prior, a, b), stored(None, tip(c), Some((prior.seq(), a, b)), None))
+        }
+    };
+    VCase::steps(
+        name,
+        vec![
+            (VInput::new(c.xid, bundle(c, None)), acc(c, None)),
+            (VInput::new(c.xid, bundle_of(settled(c), vec![r], None)), second),
+        ],
+    )
+}
+
+/// A settled delegate of `grant(9)` at 1 after `g0`, by `actor` and `seeds`,
+/// and its entry hash.
+fn rival_at_1(g0: &Chain, actor: u8, seeds: &[u8], r: Rcpt) -> (Settled, [u8; 32]) {
+    let (e, _) = g0.delegate(grant(9), actor, seeds);
+    (settle_entry(&g0.xid, &e, 1, r), e.content.entry_hash())
+}
+
+fn retired_witness() -> Vec<VCase> {
+    let g0 = three_owners(2);
+    let g1 = g0.clone().then(g0.delegate(grant(1), A, &[A, B]));
+    let keep = Some(g1.state.grants.clone());
+    // W is replaced at 2, and named again at 3.
+    let g2 = g1.clone().then(replacement(&g1, WITNESS2));
+    let back = g2.clone().then(replacement(&g2, WITNESS));
+    let (xsib, hs) = rival_at_1(&g0, A, &[A, B], Rcpt::witness(WITNESS, 1));
+    // A witness-only replacement at 1 settled by the exit key of that time.
+    let (wex, _) = replacement(&g0, WITNESS3);
+    let xwex = settle_entry(&g0.xid, &wex, 1, Rcpt::exit(EXIT, 1));
+    let mut p2 = g1.state.policy.clone();
+    p2.exit = Some(key(EXIT2));
+    let exit2 = g1.clone().then(g1.set_policy(&p2, keep.clone(), A, &[A, B]));
+    let mut p0 = g1.state.policy.clone();
+    p0.exit = None;
+    let no_exit = g1.clone().then(g1.set_policy(&p0, keep, A, &[A, B]));
+    let xunk = settle_entry(&g0.xid, &unknown_kind(&g0, &[A, B]), 1, Rcpt::witness(WITNESS, 1));
+    // A rival at 3, whose parent is the last entry of `g2`: it replaces W2,
+    // the key that settles it.
+    let (next, _) = replacement(&g2, WITNESS3);
+    let hn = next.content.entry_hash();
+    let xnext = settle_entry(&g2.xid, &next, 3, Rcpt::witness(WITNESS2, 3));
+    vec![
+        beside("a rival settled by a witness the chain replaces later", &g2, xsib.clone(), None)
+            .note("The rival at 1 is below the end. W settled it and is not the witness in the end state at 2: retired evidence (§9.2). The first step verifies the replacement; the second leaves the record as it was."),
+        beside(
+            "a rival settled by a witness the chain replaces and later names again",
+            &back,
+            xsib,
+            Some((&g0, g1.last, hs)),
+        )
+        .note("The second check reads the end state and nothing between: W is the witness at 3 again, and A and B are still owners. Conflict at 1 (§9.2)."),
+        beside("an exit receipt where the chain later names another exit key", &exit2, xwex.clone(), None)
+            .note("The policy entry at 2 names another exit key. X is not in office in the end state: retired evidence."),
+        beside("an exit receipt where a later policy has no exit key", &no_exit, xwex, None)
+            .note("An end state with no exit has no exit key in office."),
+        beside("an established unreadable rival settled by a replaced witness", &g2, xunk, None)
+            .note("An unreadable rival below the end gets the second check too, and is not established (§9.2, §15)."),
+        VCase::one(
+            "a rival whose parent is the last entry gets no second check",
+            VInput::new(g2.xid, bundle_of(settled(&g2), vec![xnext], None)),
+            ex(accept(&g2, None), stored(None, Some((3, hn)), None, None)),
+        )
+        .note("The rival at 3 follows the last entry, so the end state is the state at its parent, and it is not checked a second time, though it replaces the witness that settled it. It extends the chain: accept at 2 and the tip stored at 3 (§9.2, §13)."),
+    ]
+}
+
+fn retired_approvals() -> Vec<VCase> {
+    let w1 = Rcpt::witness(WITNESS, 1);
+    let g0 = three_owners(2);
+    let g1 = g0.clone().then(g0.delegate(grant(1), A, &[A, B]));
+    let h1 = g1.last;
+    // B re-keyed at 2.
+    let rekeyed = g1.clone().then(g1.roster(
+        Some(vec![member_with(B, &[B2], &[OWNER])]),
+        None,
+        A,
+        &[A, C, B2],
+    ));
+    // B loses the owner role at 2 and keeps its key.
+    let demoted = g1.clone().then(g1.roster(Some(vec![member(B, &[MEMBER])]), None, A, &[A, B]));
+    // B dropped at 2 and admitted again at 3 with the same key and role.
+    let dropped = g1.clone().then(g1.roster(None, Some(vec![xid(B)]), A, &[A, C]));
+    let again =
+        dropped.clone().then(dropped.roster(Some(vec![member(B, &[OWNER])]), None, A, &[A, C, B]));
+    let (by_ab, hab) = rival_at_1(&g0, A, &[A, B], w1);
+    let (by_abc, habc) = rival_at_1(&g0, A, &[A, B, C], w1);
+    // A holds two keys; the chain removes A2 at 2.
+    let two_keys = [member_with(A, &[A, A2], &[OWNER]), member(B, &[OWNER]), member(C, &[OWNER])];
+    let k0 = Chain::found_all(&two_keys, &owners_policy(2), A);
+    let k1 = k0.clone().then(k0.delegate(grant(1), A, &[A, B]));
+    let k2 =
+        k1.clone().then(k1.roster(Some(vec![member_with(A, &[A], &[OWNER])]), None, A, &[A, B]));
+    let (by_a2, _) = rival_at_1(&k0, B, &[A2, B], w1);
+    let (by_both, hboth) = rival_at_1(&k0, B, &[A, A2, B], w1);
+    let xunk = settle_entry(&g0.xid, &unknown_kind(&g0, &[A, B]), 1, w1);
+    // Roster under `1 of admin`, owners under the guard.
+    let a0 = admin_and_owners();
+    let a1 = a0.clone().then(a0.delegate(grant(1), A, &[A, B]));
+    let a2 = a1.clone().then(a1.roster(
+        Some(vec![member_with(B, &[B2], &[OWNER])]),
+        None,
+        A,
+        &[X, A, C, B2],
+    ));
+    let (add_d, _) = a0.roster(Some(vec![member(D, &[OWNER])]), None, A, &[X, A, B, D]);
+    let xadd = settle_entry(&a0.xid, &add_d, 1, w1);
+    vec![
+        beside("two owners sign, one of whom the chain re-keys later", &rekeyed, by_ab.clone(), None)
+            .note("B no longer holds the key that signed, so only A's approval is live, and 2 of owner needs two: retired evidence (§9.2)."),
+        beside(
+            "three owners sign, one of whom the chain re-keys later",
+            &rekeyed,
+            by_abc,
+            Some((&g0, h1, habc)),
+        )
+        .note("A's and C's approvals are live: the rule is met again. Conflict at 1."),
+        beside("two owners sign, one of whom later loses the role and keeps the key", &demoted, by_ab.clone(), None)
+            .note("An approval is live only while its member holds the rule's role in the end state."),
+        beside("a signer with two keys signs with the one the chain later removes", &k2, by_a2, None)
+            .note("A signed with A2 only, which A no longer holds at 2: A's approval is not live."),
+        beside(
+            "a signer with two keys signs with both, and the chain later removes one",
+            &k2,
+            by_both,
+            Some((&k0, k1.last, hboth)),
+        )
+        .note("A member counts once per rule when at least one of its approvals is live. Conflict at 1."),
+        beside(
+            "a signer dropped and later admitted again with the same key and role",
+            &again,
+            by_ab,
+            Some((&g0, h1, hab)),
+        )
+        .note("The second check reads the end state and nothing between: at 3 B is an owner with the key that signed. Conflict at 1."),
+        beside("an unreadable rival whose policy approvals are no longer live", &rekeyed, xunk, None)
+            .note("For an unreadable rival the rule is the policy rule before it (§15)."),
+        beside(
+            "a roster rival whose guard rule's approvals are no longer live",
+            &a2,
+            xadd,
+            None,
+        )
+        .note("The rival at 1 adds D as an owner. It met the roster rule 1 of admin with X, and under the role and key guard the policy and delegate rules 2 of owner with A and B. X's approval is still live; B has since been re-keyed, so the guard rules are not met again: retired evidence (§8.3, §9.2)."),
     ]
 }
 

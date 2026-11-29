@@ -1,7 +1,7 @@
 {
   "format": "identikey-group-v1-vectors/1",
   "slot": "exit-conflict",
-  "covers": "An exit races a settled ordinary entry. Two exits. Conflict.",
+  "covers": "The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and nothing is stored. Two exits at one sequence. Conflict.",
   "seeds": {
     "rule": "A key with seed n is the Ed25519 key whose RFC 8032 seed is 32 bytes, each equal to n. Member n has XID of 32 bytes each equal to n, and one key with seed n unless the case says otherwise. Seeds not named here are numbered members.",
     "named": {
@@ -97,6 +97,7 @@
     },
     {
       "name": "the same race delivered the other way",
+      "note": "The exit entry is in the chain and replaces W. The ordinary entry beside it was settled by W, which is not the witness in the end state: retired evidence (§9.2). Accept, and no conflict is stored; the record holds the accepted chain's tip.",
       "steps": [
         {
           "input": {
@@ -109,15 +110,13 @@
             "cap": null
           },
           "expect": {
-            "verdict": "conflict",
+            "verdict": "accept",
             "seq": 1,
-            "entries": [
-              "3e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b",
-              "6d8fda9a469b873c76d617eaaf4fe13110ff95e27f8cdd928761196dec0c8213"
-            ],
-            "state_digest": "f9b1f656aa825ef9bb554b4331f52a48ea20a0a18f15ab6001de9f04b5d19fc0",
+            "entry_hash": "3e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b",
+            "state_digest": "d0988d570d3a87d6acec445b90ffd84c95127e1807b4f94b4a6abb75d7bfd22c",
+            "head": null,
             "grant": null,
-            "stored": "a261760168636f6e666c696374a2637365710167656e74726965738258203e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b58206d8fda9a469b873c76d617eaaf4fe13110ff95e27f8cdd928761196dec0c8213"
+            "stored": "a261760163746970a2637365710165656e74727958203e667640ef127dd727a64336950668e065c00b78d9383075da8acf37c812f47b"
           }
         }
       ]
