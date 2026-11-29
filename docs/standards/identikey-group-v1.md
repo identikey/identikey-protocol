@@ -1543,6 +1543,24 @@ step, this standard does not say which is reported. The names are in
 §17.1, and a vector names a reason only for a case whose first failing
 step breaks one rule.
 
+Three points fix which step a fault belongs to.
+
+- Step 1 is everything about the signed entry as bytes: its envelope,
+  its core map (`entry-core`), the number of parents its kind allows
+  (`entry-parents`), and the encoding of its body.
+- Step 2 is position and identity: a kind in the wrong position
+  (`kind-position`), a first entry of a kind the verifier does not
+  implement (`founding-unreadable`), a founding policy that names a
+  mechanism or a visibility it does not know (`mechanism-unknown`), the
+  XID, `group`, `seq`, and the parent hash. Step 2 compares `group` and
+  `seq` only when the body is a map that holds them in their shape: a
+  32-byte string and an unsigned integer. When it does not, step 2
+  passes on that point and step 3 reports the shape. A `group` of 31
+  bytes is `shape-length`, not `group-mismatch`.
+- Step 4 needs the keys the entry adds before step 5 has applied the
+  entry. They are the keys of the members in the founding `roster` or
+  in `set` that are not old keys.
+
 An unreadable entry does not go through steps 2 to 8. After step 1 it
 gets the four checks of §15 and no others.
 
@@ -1723,7 +1741,9 @@ unreadable. A policy with no `mech` whose `visibility` is `"public"` is
 malformed. No other key of the body or of `policy` changes the
 decision, whatever its type, and the closed-map rule is not applied
 before it. A malformed entry is rejected as evidence, and nothing is
-stored.
+stored. It is reported by the shape rule it breaks: `shape-type` when
+the body or `policy` is not a map, and `shape-missing-key` when
+`policy`, `mech`, or `visibility` is absent.
 
 A later version keeps both `mech` and `visibility` present in the
 entry that adopts it. An adoption entry that leaves out both, or leaves
@@ -1759,6 +1779,9 @@ entry. It does not read `exp`. It checks what it can:
    entry, over that sequence and this entry's hash. The sequence in the
    receipt's transcript (§9) is the one from check 1, the parent's plus
    one. The verifier does not take it from the body.
+
+The four checks are taken in order, and the first that fails is the one
+reported.
 
 When all four hold, the entry is **established**. Keys that met the
 `policy` rule at that sequence, and the witness key of that sequence,
@@ -1885,8 +1908,12 @@ case has a `name`, an optional `note`, `steps`, and for a byte-level slot
 `intermediate`: named values (core map, entry bytes, `entry_hash`, XID,
 `sign_digest`, signatures, assertion digests, signed entry bytes, state
 bytes and digest, receipt and head transcripts, grant preimage and digest)
-for finding where an implementation diverges. A step is one call of the
-verifier of §14:
+for finding where an implementation diverges. A name with no number
+is a value of the last entry of the step's bundle. A number counts from
+0: the signatures of that entry in wire order (`key_0`, `signature_0`,
+`assertion_digest_0`), or the entries by sequence (`entry_hash_1`,
+`receipt_1`, `state_digest_1`). A step is one call of the verifier of
+§14:
 
 - `input`: `xid`; `bundle`, a `LogBundle` (§13); `stored`, the stored
   record or null; `now`; `nonce`, or null when none was sent; `grant`, a
@@ -1898,9 +1925,13 @@ verifier of §14:
   its `cause`, the predecessor's `state_digest` (null when the founding
   entry is pending), and `head`. Conflict has `seq`, the two `entries`
   ascending, and the predecessor's `state_digest` (null when the bundle's
-  chain does not reach it). Reject has `seq` (null for a bundle or head
-  rejection), `reason`, and `state_digest`, which is the predecessor's
-  state for `unsupported` and otherwise null. `head` is null or `{seq,
+  chain does not reach it). Reject has `seq`, `reason`, and
+  `state_digest`. `seq` is null for a rejection of the bundle, of its
+  head, or for the stored tip or head (`tip-rollback`,
+  `head-rollback`). For `sibling-settled` it is the sequence of the
+  pending entry. `state_digest` is the predecessor's state for
+  `unsupported`, null when the bundle's chain does not reach that
+  predecessor, and null for every other rejection. `head` is null or `{seq,
   entry_hash, time, age, current}`, `current` as §10 defines it. Then
   `grant`: null when no body was given, else `{live: true, digest}` or
   `{live: false, reason}`. Then `stored`, the record after the call.
