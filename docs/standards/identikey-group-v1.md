@@ -984,8 +984,8 @@ three of these hold, or the rival is **retired evidence**.
      role, there or here.
    - A member's consent to a role it gains in a `group.roster` entry
      (§8.5). The consent is given again when only two kinds of
-     signature are counted: one by a key the entry adds to that member,
-     and one by an old key that the entry leaves with the member and
+     signature are counted: one by an added key (§4.4) on that member's
+     seat after the entry, and one by an old key that the entry leaves with the member and
      that the member still holds in the end state. An unreadable entry
      has no consent the verifier can read, and this point does not
      apply to it.
