@@ -1,11 +1,14 @@
 # IdentiKey Group v1
 
-**Status:** Draft spec. Test-vector hooks named; fixtures not filled.
-**Date:** 2026-11-27
-**Does not implement:** a crate in this workspace. Entries ride
+**Status:** Draft spec. Amended 2026-11-28, after the reference
+verifier was built and reviewed. The test vectors of §17 were generated
+before the amendment, and §17 says which slots it added or changed.
+**Date:** 2026-11-27, amended 2026-11-28
+**Reference verifier:**
+[`crates/identikey-group`](../../crates/identikey-group), which also
+generates the vectors. Entries ride
 [`identikey-log`](../../crates/identikey-log). The co-signature
 construction in §4 is checked by `crates/identikey-log/tests/cosign.rs`.
-No verifier crate exists yet.
 **Does not specify:** shared keys, secret release, a group signing key,
 a registry, or private logs.
 **Not yet relied on by identikey-core:** four requirements of the core
@@ -175,9 +178,11 @@ carry the XID.
   entry by recomputing the hash. Replay then gives the roster, the
   rules, and the witness. No trusted checkpoint is supplied from
   outside.
-- Nobody holds an inception private key. There is nothing to destroy
-  and nothing a founder can keep. A second founding entry is a
-  different XID.
+- Nobody holds an inception private key. There is no such key to
+  destroy and none a founder can keep. A second founding entry is a
+  different XID. The founding members' own keys, the founding witness
+  key, and the founding exit key are ordinary keys of the log. What
+  they can still do after the group replaces them is in §9.2.
 - Roster, rule, key, and witness changes do not move the XID.
 - The hash authenticates the founding entry. It does not show that a
   given log is current. Currentness rests on the witness and a fresh
@@ -223,6 +228,11 @@ wire the keys sort in this order.
 
 `ball.action` is the log format's frozen type string. It is part of the
 hashed bytes.
+
+The `body` of every entry is canonical dCBOR and nests at most 16 deep
+(§5.4), whatever its kind. That includes an entry the verifier cannot
+read (§15). Both are properties of the bytes, and checking them
+interprets nothing.
 
 A group entry has nothing else. The log format also defines optional
 assertions (`deps`, `nacks`, `target-fp`, `timestamp`), salted
@@ -278,6 +288,8 @@ tagged 40000, which gives the four bytes `D9 9C 40 03`.
 The array header is the dCBOR one for `1 + n` items: one byte `80 + (1
 + n)` up to 23 items, and `98` followed by the count above that.
 
+- `n` is at least 1. The entry bytes with no assertion are not a signed
+  entry, and an entry presented that way is rejected.
 - Each signature is Ed25519 over the 32 bytes of `sign_digest`. It is
   not over `entry_hash`.
 - Assertions are ordered by ascending assertion digest, compared as
@@ -304,7 +316,9 @@ there are no old keys.
 
 A key is old or added, never both, and each signature is counted once.
 An old key that the entry removes can still sign, because approvals are
-judged against the state before the entry.
+judged against the state before the entry. Its signature is an
+approval. It is not its member's consent to a role the entry gives that
+member (§8.5).
 
 For an entry presented with keys `K[0..n)` and signatures `S[0..n)` in
 wire order:
@@ -433,27 +447,68 @@ The mechanisms also fix the key and signature algorithms (§2.2). Both
 v1 mechanisms accept Ed25519 in the default form and nothing else.
 
 No other value is applied. A founding entry that names one is
-rejected with its group. A later entry that names one is unreadable
-(§15). A `k` that is not a number, `"majority"`, or `"all"` is an
-invalid entry, not an unreadable one.
+rejected with its group. A later entry that names one is unreadable,
+and §15 says exactly how a verifier decides that. A `k` that is not a
+number, `"majority"`, or `"all"` is an invalid entry, not an unreadable
+one.
 
 ### 5.4 Limits
 
 Fixed in v1.
 
-- A roster holds at most 256 members. A member holds at most 8 keys.
+- A roster holds at most 256 members. A member holds at most 8 keys
+  and at most 16 roles.
 - An entry after the founding one carries at most 64 signatures by old
   keys and adds at most 16 keys, each of which signs. That is 80
   signatures at most.
 - The founding entry is exempt from the limit of 16. Its roster holds
   at most 64 keys, all of them sign, and it carries no other signature.
 - No rule may need more than 48 members (§8.4).
+- A state holds at most 1,024 standing grants.
+- A body nests at most 16 deep. So does a grant body (§11).
 - A signed entry is at most 65,536 bytes.
 
 Evidence over a limit is rejected, not truncated. A verifier given 65
 signatures by old keys does not count the first 64. A roster of 256
 members does not mean 256 signatures can be carried. A large group
 governs through a smaller role.
+
+The limits on signatures by old keys and on added keys are not applied
+to an entry the verifier cannot read. The size limit and the nesting
+limit are (§15).
+
+**Standing grants.** The limit is on `State.grants`. A
+`group.delegate` entry that would make the 1,025th standing grant is
+rejected (§6). No other entry can pass the limit: `keep` names only
+grants that already stand. A `group.policy` entry that keeps all 1,024
+fits in one entry, since 1,024 digests encode to 34,816 bytes. A grant
+whose own `exp` has passed still stands until it is revoked or voided,
+because replay reads no clock and no grant body (§6), and it counts
+toward the limit. A group at the limit revokes a grant, or voids
+grants with a `group.policy` entry that keeps fewer, before it
+delegates another.
+
+**Nesting depth.** Depth is counted on the decoded CBOR item, starting
+at the item itself.
+
+- An item that is not an array, a map, or a tagged item has depth 0. A
+  byte string has depth 0 whatever its bytes hold.
+- An array or a map has depth 1 plus the greatest depth among its
+  elements. The elements of a map are its keys and its values. An empty
+  array or map has depth 1.
+- A tagged item has depth 1 plus the depth of the item it tags.
+
+The limit is on a body, meaning the item that the core map's `body`
+byte string encodes, and on a presented grant body. Each is counted
+from its own top. The signed entry around a body is not counted.
+
+A `PolicyBody` has depth 4: the body map is 1, `policy` is 2, `rules`
+is 3, and a `Rule` is 4. `mech` and `witness` reach 3. A `FoundBody`
+and a `RosterBody` with a `set` also have depth 4: the body, `roster`
+or `set`, a `Member`, and its `keys` or `roles`. A `DelegateBody` has
+depth 1. `{"a": [[1]]}` has depth 3. An integer inside 16 arrays, one
+within the next, has depth 16 and is within the limit. Inside 17 it has
+depth 17 and is over it.
 
 ---
 
@@ -488,6 +543,7 @@ Each of these fails:
 - A `keep` digest that is not in the prior `grants`. A voided or
   revoked grant cannot be restored by `keep`.
 - A `group.delegate` whose digest is already standing.
+- A `group.delegate` when 1,024 grants already stand (§5.4).
 - A `group.revoke` whose digest is not standing.
 - An entry after the founding one whose result equals the prior state
   apart from `seq`. A `group.policy` entry with the same policy that
@@ -662,17 +718,27 @@ entry.
 - Every added key signs its entry, whatever roles its member holds. In
   a founding entry that is every key.
 - A member who gains a role in a `group.roster` entry signs that entry
-  with at least one of its keys.
+  with at least one key it holds after the entry.
 
 Nobody is on the roster without agreeing to it, and no key is on the
 roster that has not signed. So no key ever counts toward a rule before
 it has been shown to work, whichever entry later makes its role matter.
 
-A member who gains a role may sign with an old key or with an added
-one. Signed with an old key, that one signature is the member's consent
-and also its approval for the roles it already held. A sole admin under
-`roster: 1 of admin` who gives itself a new role and signs with the key
-it already had has approved and consented.
+A member who gains a role may sign with an old key that it keeps or
+with an added one. Signed with an old key that it keeps, that one
+signature is the member's consent and also its approval for the roles
+it already held. A sole admin under `roster: 1 of admin` who gives
+itself a new role and signs with the key it already had, which the
+entry leaves on its seat, has approved and consented.
+
+A key that the same entry removes from the member is not that member's
+consent. It is still an old key, and its signature still approves
+(§4.4). Owner A holds keys K1 and K2. An entry removes K1 from A and
+gives A the role `admin`. Signed for A by K1 alone, the entry has A's
+approval as an owner and lacks A's consent, and it is rejected. Signed
+for A by K2, or by both, it has A's approval and A's consent. A key
+that is being removed may be one that was copied, and its holder does
+not speak for what the member takes on.
 
 A signature by an added key is consent and nothing more. With
 `roster: 2 of owner`, an entry that adds a new owner and is signed by
@@ -707,7 +773,16 @@ log long after `exp` reaches the same result.
 
 A member who loses a key is re-keyed by the other holders: a
 `group.roster` entry under the `roster` rule and the role and key
-guard, signed by the new key. The lost key takes no part.
+guard, signed by the new key. The entry does not need the lost key, and
+once it settles, the lost key approves nothing at any later sequence.
+
+That holds forward only. The lost key is still a key of the roster in
+every state before the re-keying. With the other keys of a quorum of
+that time it can still approve a second entry at one of those
+sequences, and with the witness key or the exit key of that time such
+an entry can be settled (§9.2). A key that was copied and not lost is
+in the same position. Re-keying takes a key out of the group's future.
+It does not take it out of the group's past.
 
 When too few holders are left to meet a rule, that rule cannot be met
 and nothing lowers it. The group keeps its last state. Live grants run
@@ -721,6 +796,9 @@ because any such path is a second, weaker rule.
 Advice to tooling: say when a rule has no slack, so that one lost
 member strands it. That is always so for `"all"`, and for a role with
 one holder. A sole owner should list two keys held in different places.
+
+Advice to members: destroy a key once it has been rotated out, where
+you still have it (§9.2).
 
 ---
 
@@ -741,7 +819,9 @@ receipt = Ed25519(
 The **admissible key** for an entry is the witness key of the policy in
 force before the entry. For the founding entry it is the witness the
 entry names. Where §9.4 allows, the prior policy's exit key is also
-admissible, with its own label.
+admissible, with its own label. Admissibility goes by sequence and not
+by date. A key stays admissible for its entries at any later time,
+including after the group has replaced it (§9.2).
 
 A **settlement record** for an entry is any receipt that verifies under
 an admissible key over that entry's transcript, with `time` not later
@@ -753,11 +833,15 @@ settles it.
   witness is harmless. A bundle carries one receipt per entry, and
   which one it carries does not change replay.
 - Receipt times are never compared with each other, with a parent's
-  receipt, or with a head. The time dates the entry for a reader. It is
+  receipt, with a head, or with the verifier's clock. A receipt dated
+  after the verifier's clock settles its entry. The 60-second rule of
+  §10 is for heads only. The time dates the entry for a reader. It is
   the witness's statement and is not part of the state digest.
 - An approved entry with no settlement record is **pending**. State
-  stays at the predecessor. A receipt by another key, or one whose
-  transcript names another group, is not a settlement record.
+  stays at the predecessor. A founding entry with no settlement record
+  is pending with no state, because it has no predecessor. A receipt by
+  another key, or one whose transcript names another group, is not a
+  settlement record.
 - A receipt on an entry that fails validation is not a settlement
   record. It is evidence of a faulty witness, and it does not block a
   valid entry at that sequence.
@@ -768,17 +852,27 @@ settles it.
   the group at the predecessor (§9.3). Arrival order does not choose.
 
 An honest witness validates an entry before it signs, and signs at most
-one entry per `(xid, seq)`.
+one entry per `(xid, seq)`. That holds for as long as it has the key:
+while it is in office and after the group has replaced it.
 
 ### 9.1 What the witness is trusted for
 
-`witness-v1` is one operator. A v1 verifier trusts it for three things:
-ordering, its clock, and currentness.
+`witness-v1` is one operator at a time. A v1 verifier trusts it for
+three things: ordering, its clock, and currentness.
 
-What a witness cannot do, whatever it signs: author an entry, change
-the roster or the rules, issue or restore a grant, or make an entry
-effective that lacks its approvals. The hosted witness cannot take a
-group over.
+The trust does not end when the group replaces the witness. A replaced
+witness key is still admissible for the entries up to and including
+its replacement, and can still sign a head over any state before that
+replacement (§9.2). So a v1 verifier trusts every witness key the group has ever
+named, each for its own sequences, and for as long as the key exists.
+
+What a witness key cannot do by itself, whatever it signs: author an
+entry, change the roster or the rules, issue or restore a grant, or
+make an entry effective that lacks its approvals. The hosted witness
+cannot take a group over. That is a statement about a witness key
+alone. A witness key together with the keys of a quorum can do more,
+and that includes a quorum of an earlier sequence whose members have
+since been dropped or re-keyed (§9.2).
 
 What a dishonest witness can do:
 
@@ -790,24 +884,92 @@ What a dishonest witness can do:
   dishonest one, and this standard does not detect the backdating.
 - **Freeze.** If two approved entries exist at one sequence, it can
   settle both, or settle one while the exit key settles the other. It
-  cannot invent the second entry. The owners must have signed it.
+  cannot invent the second entry. Keys that met the rule at that
+  sequence must have signed it. Those are keys of the roster before
+  that entry, whoever is on the roster now. They can sign at any later
+  time, including after their members were dropped or re-keyed, and the
+  witness of that sequence can settle what they sign at any later time,
+  including after it was replaced (§9.2).
 - **Hide.** It can sign a fresh head over an old entry and so conceal a
   later revocation from a verifier that has not seen the later entries.
 
-### 9.2 A retired witness
+### 9.2 Replaced keys
 
-A witness that the group has replaced keeps one power. It is still the
-witness named in the states before its replacement, so it can sign a
-fresh head over that old prefix. A verifier that has already accepted a
-later head refuses it. A verifier meeting the group for the first time,
-or restored from an old snapshot, cannot tell from the XID alone.
+A receipt is checked under the witness key of the policy before its
+entry (§9). A rule is checked against the roster before its entry
+(§4.4, §8). Both go by sequence. Neither asks when a signature was
+made, and a verifier could not tell if it asked. So a key the group has
+replaced is still good for the sequences where it was good, at any
+later time. That is true of a member key, a witness key, and an exit
+key. Replacing a key ends its use on later entries. It does not end its
+power over earlier ones, and nothing in v1 does.
+
+An example. Owners A, B, and C found a group with every rule
+`2 of owner`, witness W, and exit key X. At sequence 2 a policy entry
+replaces W with a new witness and changes nothing else. At 3, D and E
+join as owners. At 4, A and B are dropped. At 5 a grant is delegated,
+and the new witness signs a fresh head over 5. After all of that:
+
+- **W alone.** W is still the witness named in the states at 0 and 1,
+  so it can sign a fresh head over either (§10). It is still admissible
+  for the entries at 1 and 2, so it can sign a receipt, with any time,
+  on any approved entry there. If an approved entry was ever left
+  unsettled at 1 or 2, W can settle it now, and that is a second
+  settlement record (§9.3). W cannot make an approval.
+- **A's and B's old keys alone.** They still meet `2 of owner` in the
+  states at 0 to 3, so they can approve a new entry at any sequence
+  from 1 to 4. They cannot settle one. An entry with their signatures
+  and no settlement record is pending in a chain and is ignored as a
+  rival (§13).
+- **A's and B's old keys with W.** At sequence 1 or 2 they can do three
+  things.
+  - *Freeze.* They sign and settle a second entry there. A verifier
+    that verifies it beside the group's own entry stores a conflict,
+    whatever head and tip it has stored, and a freeze is permanent
+    (§9.3).
+  - *Stop.* They sign and settle an entry of a kind no v1 verifier
+    implements. It is established (§15). Every v1 verifier that is
+    given it stores unsupported at that sequence and reports that for
+    the group from then on.
+  - *Fork.* They sign and settle a policy entry that names a witness
+    of their own, and go on from there: another chain, with a fresh
+    head by their witness. A verifier on first contact accepts it. So
+    does a verifier that has verified nothing past the entry where
+    their chain leaves the real one. It stores their head and their
+    tip, and from then on it refuses the group's real log (§10).
+- **A's and B's old keys with X.** They need no witness. X is the prior
+  policy's `exit` at every sequence here, so they can approve a
+  witness-only replacement at any sequence from 1 to 4 and settle it
+  with an exit receipt (§9.4). Beside the group's own entry at that
+  sequence it is the freeze. It also names a witness of their choosing,
+  and that witness settles the rest of another chain, which is the
+  fork. It is not the stop: an exit receipt does not establish an
+  unreadable entry (§15). If a later policy entry names another exit
+  key, X keeps this power for the sequences up to and including that
+  entry.
+
+None of these needs a current member or the current witness. The `exp`
+of such an entry and the time on its receipt are whatever the signers
+write, so expiry (§8.6) limits none of it.
 
 What limits this in v1:
 
-- A verifier keeps the highest head it has accepted and never goes
-  back.
+- An honest witness never signs a second receipt at a sequence, in
+  office or after it is replaced (§9). The freeze, the stop, and the
+  fork by way of W need W's key in dishonest hands: a dishonest
+  operator, or a thief. The freeze and the fork by way of X need X in
+  the same hands as A's and B's old keys.
+- A past quorum's keys alone settle nothing.
+- A verifier keeps the highest head it has accepted and the tip of the
+  longest chain it has verified, and never goes back (§10). Once it has
+  verified the real log past the point where the old prefix ends or the
+  fork starts, it refuses the old prefix, whatever head comes with it,
+  and it refuses the fork. It does not refuse the freeze or the stop. A
+  second settlement record or an established unreadable entry counts at
+  any sequence, however far behind the tip.
 - A valid chain that extends another is the more current of the two. A
-  verifier given both uses the longer. A chain that runs past a witness
+  verifier that has verified the longer refuses the shorter from then
+  on, with or without a head (§10). A chain that runs past a witness
   replacement proves the old witness is retired, because the
   replacement entry is itself settled.
 - A verifier meeting a group for the first time should fetch from more
@@ -816,13 +978,23 @@ What limits this in v1:
 These reduce the exposure. They do not remove it. A verifier on first
 contact, shown only a valid bundle that ends before a witness
 replacement, with a fresh head by the witness named there, accepts it.
-Removing that needs a place every verifier can check (§9.5).
+The rest of the exposure lasts for as long as the keys of any past
+quorum and the witness key or exit key of the same sequence can come
+into the same hands, and no later entry changes that. Removing it needs
+a place every verifier can check (§9.5).
+
+Advice to witness operators and to members: a witness that has been
+replaced destroys its key, and a member whose key has been rotated out
+destroys the old key. A destroyed key cannot be stolen or misused
+later. This is advice. A verifier cannot check it, and no statement in
+this standard rests on it.
 
 ### 9.3 Freeze
 
 Two settlement records for different entries at one sequence freeze the
-group at the predecessor, whichever keys signed the receipts. In v1 a
-freeze is permanent. No later entry, receipt, or witness replacement
+group at the predecessor, whichever keys signed the receipts, and
+however long after that sequence the second one was made (§9.2). In v1
+a freeze is permanent. No later entry, receipt, or witness replacement
 clears it.
 
 - A verifier that has verified both records stores the conflict (the
@@ -836,9 +1008,14 @@ clears it.
 - The members found a new group under a new XID, and relying parties
   bind to the new one.
 
-A hosted witness can therefore end a group in one case: the owners have
-left an approved entry unsettled at the current sequence and then
-approve a different one there. It still cannot capture the group.
+A hosted witness acting alone can therefore end a group in one case:
+the owners have left an approved entry unsettled at a sequence and then
+approve a different one there. The witness of that sequence can settle
+the first one at any later time, including after the group has replaced
+it. It still cannot capture the group alone. A witness key together
+with the keys of a quorum of an earlier sequence can end a group in
+more cases, and can show a verifier on first contact another chain
+(§9.2).
 
 ### 9.4 Exit witness
 
@@ -871,16 +1048,29 @@ settled, a dishonest witness can settle that entry while the exit key
 settles the replacement, and the group freezes. Waiting for the earlier
 entry to expire does not help, because the witness can backdate.
 
+The condition does not lapse once the exit has settled. The witness
+that was replaced stays admissible at that sequence and at every
+earlier one where it was the witness. A second entry there, approved at
+any later time by keys that met its rule in the roster of that
+sequence, freezes the group if the replaced witness settles it (§9.2).
+
 Two different witness replacements at one sequence, each with an exit
-receipt, are also two settlement records and freeze the group. The exit
-key is held by the owners, so that is the owners' own fault.
+receipt, are also two settlement records and freeze the group. When the
+exit key and the approving keys are held by the owners of the day, that
+is the owners' own fault. When they are an exit key and member keys
+that have left the owners' hands, it is the case of §9.2.
 
 Note. The exit key is one key in v1, and this standard does not say
 how the owners hold or share it. Replacing it is an ordinary
 `group.policy` entry, settled by the witness in office. The exit path
-cannot replace it. A person who has left the group and still holds the
-exit key can settle only a witness replacement that the `policy` rule
-approved.
+cannot replace it. A replaced exit key stays admissible for the
+sequences up to and including its replacement (§9.2). A person who has
+left the group and still holds the exit key can settle only a witness
+replacement that the `policy` rule approved. The rule is the one in
+force before that entry, at whichever sequence the entry is made, and
+keys that met it then can approve at any later time. With such keys the
+holder of the exit key can freeze the group or start another chain
+under a witness of their choosing (§9.2).
 
 Advice to tooling: say at founding that a group without `exit` depends
 on its witness to leave its witness. Show an owner any approved,
@@ -905,7 +1095,8 @@ nobody. These are the requirements a later anchor profile has to meet:
   sequence. That is canonical selection. It is not the same as
   publishing every conflict: a second settled sibling can be withheld
   from any store. A profile that also wants conflicts published says
-  how.
+  how. With one answer per sequence, an entry made later at an old
+  sequence with replaced keys (§9.2) is not the authoritative one.
 - **Its own assumptions.** Which store, who runs it, how its answers
   are verified, and what happens when it is unavailable are all
   unspecified here. An anchor moves trust. It does not remove it.
@@ -952,14 +1143,35 @@ head = Ed25519(
   matters only to the freshness rule of an action.
 - A verifier keeps the highest head it has accepted per XID. It refuses
   a log that does not extend that head.
-- A new action needs a head over the last entry of the longest valid
-  chain the verifier holds for the group. A head over an earlier entry
-  of that chain authorizes nothing, even when the same witness is still
+- A verifier also keeps the **tip** per XID: the sequence and entry
+  hash of the last settled entry of the longest chain it has verified
+  for the group. When the verdict is accept, the tip is the last entry
+  of the chain, or the settled rival that extends the chain when the
+  bundle carries one (§13). When the verdict is pending, it is the last
+  entry before the pending one, if there is one. The verifier stores it
+  when it is higher than the stored tip, with or without a head. Under
+  any other verdict the stored tip is left as it was.
+- A verifier refuses a bundle that does not have the stored tip entry
+  at the tip's sequence, either among the settled entries of its chain
+  or as the rival that extends the chain. A verifier that has accepted
+  a log ending in a revocation at sequence 2 has stored the tip at 2.
+  It refuses the log that ends at 1, with no head or with a head over 1
+  that the witness signed before the revocation settled.
+- A new action needs a current head. A head is **current** when the
+  verdict is accept (§14), the head is over the last entry of the
+  chain, and no settled rival extends the chain (§13). Because of the
+  tip, that chain is the longest valid chain the verifier has verified
+  for the group: a shorter one is refused. A head over an earlier entry
+  of the chain authorizes nothing, even when the same witness is still
   in office. "The state at the head" is therefore the state at the end
   of the chain.
 - A verifier that sent a nonce requires it back, uses the answer once,
   and forgets the nonce after the answer or after 300 seconds. A
   verifier that sent none does not interpret the nonce.
+- A bundle whose head fails a check above is rejected: the head's
+  signature, its time, the entry it names, or the nonce. The verifier
+  does not set the head aside and accept the log without it. A conflict
+  or an unsupported finding still governs the verdict (§9.3, §15).
 - A log that verifies without a head that meets the caller's freshness
   rule authorizes no new action.
 - A relying party that checks a grant in use requires a head no older
@@ -979,9 +1191,10 @@ So v1 grants are delegation under bounded staleness, and nothing more.
   or policy change may not be visible to it. The group chose `head_age`
   when it issued the grant.
 - A bundle that predates a revocation or a policy change still
-  verifies. A verifier refuses it when it has accepted a later head, or
-  when the head's age is greater than `head_age`. Otherwise the
-  verifier cannot know, and that is the staleness the grant declares.
+  verifies. A verifier refuses it when it has accepted a later head or
+  has stored a later tip, or when the head's age is greater than
+  `head_age`. Otherwise the verifier cannot know, and that is the
+  staleness the grant declares.
 - This standard gives no authority for an action whose effect outlasts
   the check: installing a durable binding, releasing a secret, or
   anything else that must be consumed once and ordered against a
@@ -1039,22 +1252,33 @@ seconds and is at least 1. `nbf` and `exp` are Unix seconds. The map is
 closed at its top level. `holder` and `scope` are open inside. The
 presented body is canonical dCBOR: a relying party re-encodes what it
 decoded and requires the same bytes, and the digest is over those
-bytes. A body that breaks these shapes is never live.
+bytes. The body nests at most 16 deep, counted as §5.4 says, and a
+profile that types `holder` or `scope` keeps the whole body within
+that. A body that breaks these shapes is never live.
 
 A grant is **standing** when its digest is in `State.grants`. A grant
 is **live** for a relying party when all hold:
 
+- the verdict on the log is accept (§14),
 - its digest is standing in the state at the head,
 - the presented body hashes to that digest, and its `group` is the XID,
 - `nbf <= exp`, and `nbf <= now <= exp`,
-- the head is over the last entry of the chain (§10), and its age is
-  not greater than `head_age`, and
+- the head is current (§10), and its age is not greater than
+  `head_age`, and
 - the verifier has stored no conflict (§9.3) and no unsupported finding
   (§15) for the group.
 
+A grant is checked only when the verdict is accept. Under pending,
+conflict, or reject no grant is live, whatever its body says. Under
+pending that includes a grant that stands in the state at the
+predecessor, presented with a fresh head over the predecessor. A
+bundle that ends at the predecessor does not carry the pending entry,
+and the grant is checked under that bundle's verdict.
+
 A policy change voids earlier grants unless it restates them in `keep`.
-A revoked grant is refused once the relying party holds a head that
-includes the revocation.
+A revoked grant is refused once the relying party has stored a tip at
+the revocation or past it (§10). From then on it refuses a log that
+ends before the revocation, with or without a head.
 
 `holder` and `scope` are typed by profiles. This standard does not
 interpret them. A grant is not a Biscuit: there is no group key to root
@@ -1098,14 +1322,56 @@ a bundle: `keys` is in wire order, and `entries` is in sequence order.
 `entries` is the whole chain in order, from sequence 0, with no gap. A
 bundle that starts later or skips a sequence is rejected.
 
-`rival` carries settled entries that compete with an entry in the chain
-at the same sequence. A verifier checks a rival exactly as it checks a
-chain entry, against the state at that sequence's predecessor. A rival
-that verifies is a second settlement record there. A rival that fails
-any check, or that is the chain's own entry at that sequence, is
-ignored. It does not reject the bundle. An unreadable rival is not
-checked this way. It gets the four checks of §15, and when it is
-established the verifier reports unsupported and stores it.
+`rival` carries settled entries that are not in the chain. A rival
+either competes with an entry of the chain at the same sequence or
+follows the last entry of the chain. Its sequence is its parent's plus
+one. A rival with no parent, or whose parent is not a settled entry of
+the chain, is ignored. Otherwise a verifier checks a rival exactly as
+it checks a chain entry, against the state at its parent. A rival that
+fails any check, or that is the chain's own entry at that sequence, is
+ignored. It does not reject the bundle.
+
+A rival that passes every check, its settlement record included, is a
+**settled rival**. What it shows depends on what the chain has at its
+sequence.
+
+- **A settled entry.** The rival is a second settlement record there.
+  Conflict, stored (§9.3).
+- **A pending entry.** The rival is the effective entry at that
+  sequence and the chain's entry is rejected (§9). So the bundle is
+  rejected. The verifier does not switch to the rival's branch. A
+  caller that wants the effective state fetches the bundle whose chain
+  has that entry.
+- **No entry**, because the rival's parent is the last entry of the
+  chain and every entry of the chain is settled. The rival is not a
+  competitor. It is evidence of a longer chain. The verifier stores it
+  as the tip (§10), and the bundle's own chain is not current: its head
+  is not a current head, it authorizes nothing new, and no grant is
+  live (§10, §11). The verdict is accept, with the state at the last
+  entry of the chain. The verifier does not apply the rival.
+
+Two settled rivals for different entries at one sequence are two
+settlement records there, whichever of the three the chain has at that
+sequence. Conflict, stored, and the conflict governs the verdict
+(§9.3).
+
+Where the chain's entry at a rival's sequence is an established
+unreadable entry, the verifier reports unsupported there (§15), and a
+settled rival beside it does not make a conflict.
+
+An unreadable rival is not checked this way. It gets the four checks of
+§15. Its parent is any settled entry of the chain, the last one
+included. When it is established the verifier reports unsupported and
+stores it.
+
+A bundle has no size limit in this standard. A log only grows, and a v1
+verifier replays from the founding entry (§5.1), so a long log is a
+large bundle. A verifier may cap the bytes it reads. A verifier that
+refuses a bundle for its size has refused the evidence. It gives no
+verdict on the group, it stores nothing, and what it has already stored
+stands. Reading a long log from a starting point other than the
+founding entry needs the trust anchor that §5.1 says v1 does not
+define.
 
 `by` says which label and which key the receipt uses. `head.entry` is
 the entry hash at `head.seq`.
@@ -1125,10 +1391,16 @@ Output, one of four:
 
 | Verdict | Meaning |
 |---|---|
-| accept | with the state and the head |
-| pending | an approved entry has no settlement record; state at the predecessor |
+| accept | the log verifies: every entry of the chain is valid, approved, and settled; with the state at the last entry, and the head when the bundle carries one |
+| pending | an approved entry has no settlement record; state at the predecessor, and no state when the founding entry is the one pending |
 | conflict | two settlement records at one sequence; state at the predecessor |
 | reject | with the failing evidence |
+
+Accept means the log verifies. It authorizes a new action only with a
+current head (§10) that meets the action's freshness rule. An accepted
+log with no head, with a head over an earlier entry, or with a settled
+rival past its last entry (§13) authorizes nothing new. No other
+verdict authorizes a new action.
 
 Unsupported (§15) is a reject whose reason is the sequence the verifier
 could not read. It is the one rejection that is about the group and
@@ -1139,13 +1411,19 @@ Collection, discovery, and storage of bundles sit outside the verifier.
 What a verifier stores per XID, all of it with the same durability:
 
 - the highest head it has accepted,
+- the tip: the sequence and entry hash of the last settled entry of the
+  longest chain it has verified (§10),
 - a conflict it has verified: the sequence and both entry hashes,
 - a sequence it could not read (§15).
+
+The record holds these four things. Its byte encoding is described in
+§17, and the vector files there fix it.
 
 For each entry, against the state at its predecessor:
 
 1. The signed entry is the exact bytes of §4.3 and within the size
-   limit.
+   limit. Its body is canonical dCBOR and nests at most 16 deep (§4.1,
+   §5.4).
 2. For the founding entry, the entry bytes hash to the XID and there is
    no parent. For any other entry, `group` is the XID, `seq` is the
    prior `seq` plus one, and the one parent hash is the predecessor's
@@ -1162,12 +1440,17 @@ An entry that fails any of 1 to 7 is rejected, and a receipt on it
 counts for nothing. An entry that passes them and has no settlement
 record is pending.
 
+A verifier reports one failing rule. For an entry that breaks more than
+one, this standard does not fix which is reported. The names are in
+§17.1, and a vector names a reason only for a case with a single fault.
+
 An unreadable entry does not go through steps 2 to 8. After step 1 it
 gets the four checks of §15 and no others.
 
-Then, for the bundle: every rival is checked the same way, the head is
-checked (§10), and the stored record is consulted. A grant body, when
-given, is checked against the state at the head (§11).
+Then, for the bundle: every rival is checked (§13), the stored record
+is consulted (§9.3, §10, §15), and the head is checked (§10). A grant
+body, when given, is checked only when the verdict is accept, against
+the state at the head (§11). Under any other verdict no grant is live.
 
 ---
 
@@ -1175,14 +1458,78 @@ given, is checked against the state at the head (§11).
 
 An entry is **unreadable** to a verifier when its kind is one the
 verifier does not implement, or when it is a `group.policy` entry whose
-policy names a `mech` value or a `visibility` value the verifier does
-not know.
+`mech` or `visibility` is not the v1 value, decided as follows.
 
-A verifier reads `kind` first. In a `group.policy` body it reads `mech`
-and `visibility` before it applies the closed-map rule to anything
-else, so that a later version's policy is unreadable and not malformed.
+A verifier reads `kind` first. For a `group.policy` entry it then
+decides whether the entry is unreadable, malformed, or readable, before
+it applies any other shape rule, so that a later version's policy is
+unreadable and not malformed. It looks up three things, in this order,
+each by its text key, and looks at nothing else:
+
+1. `policy`, in the body map.
+2. `mech`, in the `policy` map.
+3. `visibility`, in the `policy` map.
+
+The v1 `mech` map is
+
+```
+{ "auth": "quorum-v1", "settle": "witness-v1",
+  "anchor": "none", "release": "none" }
+```
+
+and "the bytes of the v1 map" are its dCBOR encoding, 59 bytes, with
+the keys in the order `auth`, `anchor`, `settle`, `release`:
+
+```
+A4 64 61757468     69 71756F72756D2D7631
+   66 616E63686F72 64 6E6F6E65
+   66 736574746C65 6A 7769746E6573732D7631
+   67 72656C65617365 64 6E6F6E65
+```
+
+The v1 `visibility` is the text `"public"`, which encodes as
+`66 7075626C6963`. The body is canonical dCBOR (§4.1), so comparing a
+value's bytes with these is the same as comparing the decoded value.
+
+The verifier applies these tests in order and takes the first that
+fits.
+
+1. The body is not a map, or has no `policy`, or its `policy` is not a
+   map. The entry is **malformed**.
+2. `mech` is present and the encoding of its value is not those 59
+   bytes, or `visibility` is present and its value is not the text
+   `"public"`. The entry is **unreadable**. One of the two is enough,
+   whatever the other is, and when the other is absent.
+3. `mech` is absent or `visibility` is absent. The entry is
+   **malformed**.
+4. Both are present with the v1 values. The entry is **readable**, and
+   it goes through §14 like any other.
+
+So a `mech` with a fifth slot, with a slot left out, with another value
+in a slot, with a key that is not text, or that is not a map at all is
+unreadable. An unknown `visibility` in a policy with no `mech` is
+unreadable. A policy with no `mech` whose `visibility` is `"public"` is
+malformed. No other key of the body or of `policy` changes the
+decision, whatever its type, and the closed-map rule is not applied
+before it. A malformed entry is rejected as evidence, and nothing is
+stored.
+
+A later version keeps both `mech` and `visibility` present in the
+entry that adopts it. An adoption entry that leaves out both, or leaves
+out one and gives the other its v1 value, is malformed to a v1
+verifier, which does not then stop.
 
 A founding entry that is unreadable is a group the verifier rejects.
+
+The body of an unreadable entry is still canonical dCBOR and still
+nests at most 16 deep (§4.1, §5.4). Both are checked in step 1 of §14,
+and an entry that fails either is rejected as evidence. A later version
+keeps within the nesting limit every entry it wants a v1 verifier to
+stop at, its adoption entry included. The limits of §5.4 on signatures
+by old keys and on added keys are not applied to an unreadable entry. A
+later version may carry more of them, and a v1 verifier that rejected
+such an entry would not stop where it should. The 65,536-byte limit is
+applied, and it holds an entry to fewer than 874 signatures.
 
 A verifier does not interpret the rest of the body of an unreadable
 entry. It does not read `exp`. It checks what it can:
@@ -1198,10 +1545,17 @@ entry. It does not read `exp`. It checks what it can:
 3. The signatures by old keys meet the `policy` rule of the state
    before the entry.
 4. A receipt verifies under the witness key of the policy before the
-   entry, over that sequence and this entry's hash.
+   entry, over that sequence and this entry's hash. The sequence in the
+   receipt's transcript (§9) is the one from check 1, the parent's plus
+   one. The verifier does not take it from the body.
 
-When all four hold, the entry is **established**. The group's root and
-its witness have moved the group past what this verifier can read.
+When all four hold, the entry is **established**. Keys that met the
+`policy` rule at that sequence, and the witness key of that sequence,
+have signed an entry this verifier cannot read. When they are the
+group's root and witness of the day, the group has moved past what this
+verifier can read. They may instead be replaced keys, used later on an
+old sequence (§9.2). A verifier cannot tell the two apart, and it stops
+in both cases.
 
 - The verifier stops at the predecessor. It may report the earlier
   state as history. It does not skip ahead.
@@ -1215,6 +1569,9 @@ When any of the four fails, the entry is rejected as evidence, like any
 other invalid entry. Nothing is stored, and the verdict says nothing
 about the group. Without this, anyone who could hand a verifier a
 bundle could stop that verifier for the group with a made-up entry.
+With it, stopping a verifier takes keys that meet the `policy` rule at
+some sequence of the log and the witness key of that sequence. Those
+need not be keys the group still uses (§9.2).
 
 Note. A later version that adds a kind approved under a lesser rule
 than `policy` does not stop a v1 verifier for good. That verifier
@@ -1253,20 +1610,20 @@ core text must change before core relies on this standard.
 |---|---|
 | Explicit selectable governance | Implemented. The policy names four mechanism slots, unknown values fail closed, and the founding entry is the signed bootstrap. |
 | Exact transition authorization | Implemented. A signature covers the kind, the group XID, the sequence, the parent, the action, and the resulting state digest. Distinct principals are counted under the prior policy. |
-| Full governance handoff | Implemented for roster and policy. No group key exists, so no key is retired. |
+| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key is retired. The outgoing keys keep their power over the sequences before the handoff (§9.2): alone they settle nothing, and with the witness key or the exit key of that time they can freeze the group or show a verifier on first contact another chain, and with the witness key they can stop v1 verifiers. |
 | Optional predeclared recovery | Restricted. The only predeclared path is the exit key, and it replaces the witness and nothing else. Lost authority leaves governance unavailable, as the requirement allows. |
 | Conflict and settlement semantics | Implemented by `witness-v1`. |
 | Stable collective XID | Core amendment. The XID comes from the founding entry, and v1 binds no keyspace. |
-| Governed collective action and identity control | Restricted to delegation. No group signing or authentication. Disclosure the requirement asks for: no party holds a whole secret, and ordering relies on one operator. |
-| Registry authority is independent of discovery | No Registry. The statement it requires: the ordering authority of `witness-v1` is a single operator. |
+| Governed collective action and identity control | Restricted to delegation. No group signing or authentication. Disclosure the requirement asks for: no party holds a whole secret, and ordering relies on one operator at a time, and on every replaced operator's key for the sequences up to its replacement (§9.2). |
+| Registry authority is independent of discovery | No Registry. The statement it requires: the ordering authority of `witness-v1` at a sequence is a single operator, the witness named before that sequence, and that key keeps the authority there after the group replaces it (§9.2). |
 | Version cut rejects legacy administering | Deferred. No keyspace v1 log is migrated here. |
 | Collective control evidence | Core amendment. There is no identity document, binding proof, or keyspace checkpoint. The evidence is the XID, the log, and a head. |
 | Handoff phases are independently abortable | Restricted. v1 has no secret and no control key to put into effect, so the four phases are: prepare is the unsigned entry, authorize is its signatures, effect is empty, and activate is settlement. An entry is abandoned before activation by letting it expire. Core amendment to admit this restricted profile. |
 | Finality gates secret release | Settlement half implemented. Release is `none`. |
 | Adapter evidence is one transition | Implemented. Four verdicts, stated maxima, and every receipt and head commits to one entry hash. |
 | Freshness witness for new authority | Restricted. v1 offers no group signing, authentication, identity control, or secret release. A grant's holder acts in its own name under the staleness bound the grant declares. A durable installation needs an action-bound, ordered consume, which this standard does not define. Core amendment to say that delegated use under a declared bound is outside "new authority". |
-| Pre-activation effects are not current | Nothing is staged in v1. A pending entry has no effect. |
-| Migration finality is the outgoing descriptor | A witness replacement is settled by the outgoing witness. The exit path is the exceptional recovery the predecessor policy already authorized. No incoming-readiness evidence is asked of the new witness, which is a restriction: a group can name a witness that never answers. It then leaves by the exit key, if one is configured and usable and no competing entry is outstanding. |
+| Pre-activation effects are not current | Nothing is staged in v1. A pending entry has no effect on the state. A verdict of pending makes no grant live (§11). |
+| Migration finality is the outgoing descriptor | A witness replacement is settled by the outgoing witness. The exit path is the exceptional recovery the predecessor policy already authorized. No incoming-readiness evidence is asked of the new witness, which is a restriction: a group can name a witness that never answers. It then leaves by the exit key, if one is configured and usable and no competing entry is outstanding. The outgoing witness key stays admissible for the sequences up to and including its replacement (§9.2). |
 
 Nothing downstream should rely on this standard for collective control
 of an identity document until the four core amendments land: "Stable
@@ -1282,21 +1639,41 @@ inception key can, after a full handoff, sign a second founding with a
 different roster and a witness the founder controls. A verifier that
 holds only the XID sees two founding entries that both verify, and can
 tell them apart only with a checkpoint or a registry it already trusts.
-Deriving the XID from the founding entry removes the rival. The core
-decision that a guild XID is a stable identity distinct from a keyspace
-lineage is kept.
+Deriving the XID from the founding entry removes the rival founding.
+The core decision that a guild XID is a stable identity distinct from a
+keyspace lineage is kept.
+
+It does not remove every rival chain. The keys that met the `policy`
+rule in the founding roster, with the founding witness key or the
+founding exit key, can at any later time settle a second entry at
+sequence 1 and build another chain from it (§9.2). That takes two kinds
+of key where the inception key was one. A founder who also holds the
+founding witness key or the founding exit key has both.
 
 ---
 
 ## 17. Test-vector hooks
 
-Every slot is filled. The vectors are in
-[`vectors/group-v1/`](vectors/group-v1/), one file per slot named
-`<slot>.json`, written from fixed seeds by the generator in
-[`crates/identikey-group`](../../crates/identikey-group)
+The vectors are in [`vectors/group-v1/`](vectors/group-v1/), one file
+per slot named `<slot>.json`, written from fixed seeds by the generator
+in [`crates/identikey-group`](../../crates/identikey-group)
 (`cargo run -p identikey-group --features scenarios --example
 group-vectors`). Each slot is one or more cases. A verifier that claims
 conformance gives the expected result for every case.
+
+The files on disk were generated before the amendment of 2026-11-28.
+The amendment added the slots `tip-stored`, `rival-extends`,
+`rival-two-settled`, `grant-pending`, and `replaced-keys`. It added
+cases to `acceptance-missing`, `receipt-times-not-compared`,
+`chain-longer-wins`, `unreadable-policy`, `limits`, and
+`rival-ignored`, and it moved the case of a settled rival past the end
+of the chain from `rival-ignored` to `rival-extends`, with another
+result. It added `tip` to the stored record, so most stored records
+change. Until the files are regenerated, the new slots have no file and
+the others follow the earlier text. Three rules it added have no name
+in §17.1 yet: a member with more than 16 roles, a `group.delegate` past
+1,024 standing grants (§5.4), and a bundle that does not have the
+stored tip (§10). Each gets a name there before a vector uses it.
 
 A file is a JSON object with `format` (`identikey-group-v1-vectors/1`),
 `slot`, `covers` (the row below), `seeds`, and `cases`. Byte strings are
@@ -1321,19 +1698,19 @@ verifier of §14:
   chain does not reach it). Reject has `seq` (null for a bundle or head
   rejection), `reason`, and `state_digest`, which is the predecessor's
   state for `unsupported` and otherwise null. `head` is null or `{seq,
-  entry_hash, time, age, current}`, `current` meaning over the last
-  settled entry. Then `grant`: null when no body was given, else `{live:
-  true, digest}` or `{live: false, reason}`. Then `stored`, the record
-  after the call.
+  entry_hash, time, age, current}`, `current` as §10 defines it. Then
+  `grant`: null when no body was given, else `{live: true, digest}` or
+  `{live: false, reason}`. Then `stored`, the record after the call.
 
 The stored record is the dCBOR map `{"v": 1, ? "head": {"seq": uint,
-"entry": bstr, "time": uint}, ? "conflict": {"seq": uint, "entries":
-[bstr, bstr]}, ? "unsupported": uint}`, with `entries` ascending. In a case
-of several steps, the record one step stores is the next step's `stored`.
-Reasons, causes, and grant refusals are named by the stable strings of the
-crate (`Reason::name`, `SettleFault::name`, `Refusal::name`). The order of
-checks within a step is not fixed by this standard, so each case carries
-one fault. A slot about replay alone, such as `replay-no-clock`, is
+"entry": bstr, "time": uint}, ? "tip": {"seq": uint, "entry": bstr},
+? "conflict": {"seq": uint, "entries": [bstr, bstr]}, ? "unsupported":
+uint}`, with `entries` ascending. `tip.entry` is the entry hash of the tip
+(§10), 32 bytes. In a case of several steps, the record one step stores is
+the next step's `stored`. Reasons, causes, and grant refusals are named by
+the strings of §17.1. A verifier reports one failing rule, and this
+standard does not fix which when there are several (§14), so each case
+carries one fault. A slot about replay alone, such as `replay-no-clock`, is
 published as `verify` calls over one bundle, with the state digest at each
 sequence in `intermediate`.
 
@@ -1352,7 +1729,7 @@ sequence in `intermediate`.
 | `key-default-bytes` | A roster of default keys. Its bytes and its state digest are those of the same roster with each key read as a plain 32-byte string. |
 | `algorithm-adoption` | An established policy entry at sequence 5 that names another `auth` value and a tagged witness key. Unreadable, not malformed. Stops at 4, stored, nothing authorized. The same entry without the outgoing witness's receipt, and with a signature in a later layout attached. Neither is established, and nothing is stored. |
 | `entry-elided` | A signature assertion elided, and a content assertion elided. Rejected though signatures verify. |
-| `entry-shape` | A timestamp assertion, a second parent, a missing body, a non-canonical encoding. Each rejected. |
+| `entry-shape` | A timestamp assertion, a second parent, a missing body, a non-canonical encoding, an entry with no signature. Each rejected. |
 | `kind-found` | A founding entry, accepted, with `State.grants` empty. |
 | `kind-roster` | Add, change, and drop. |
 | `kind-policy` | Rules, witness, and exit key replaced. |
@@ -1368,19 +1745,19 @@ sequence in `intermediate`.
 | `lockout-guard` | A role left with no holder, `k` of zero, `k` above the holders, a removal that strands a rule. Each rejected. |
 | `rule-limit-48` | `all` of 49 rejected. The 96th holder of a `majority` role rejected. |
 | `acceptance-present` | A new member and a second key, each signing its entry. Accepted. |
-| `acceptance-missing` | A new member unsigned, an added key unsigned, a promotion unsigned. Each rejected. |
-| `added-key-never-approves` | A new owner's signature does not count toward `roster`. Key X added to owner A's seat does not count as A. A promotion signed with an old key is consent and approval. |
+| `acceptance-missing` | A new member unsigned, an added key unsigned, a promotion unsigned. Each rejected. A promotion signed for the member only by a key the same entry removes from it. Rejected, though that signature approves. |
+| `added-key-never-approves` | A new owner's signature does not count toward `roster`. Key X added to owner A's seat does not count as A. A promotion signed with an old key that the member keeps is consent and approval. |
 | `policy-makes-role-governing` | A policy change names a role in a rule with no signatures from its holders. Accepted. |
 | `expiry` | A receipt dated after `exp` is not a settlement record. One dated before stays effective on late replay. |
 | `receipt` | Transcript bytes and a valid receipt. Wrong key and wrong XID are pending. |
 | `receipt-invalid-entry` | A receipt on an entry without its quorum. Rejected, and it does not block a valid sibling. |
-| `receipt-times-not-compared` | A child receipt dated before its parent's. Accepted. |
+| `receipt-times-not-compared` | A child receipt dated before its parent's. Accepted. A receipt dated after the verifier's clock. Accepted. |
 | `receipt-two-for-one-entry` | Two receipts for one entry at different times. Same chain and state from either. |
-| `receipt-one-chooses` | Two approved siblings, one receipt, both arrival orders. |
+| `receipt-one-chooses` | Two approved siblings, one receipt, both arrival orders. The settled one is effective. With the unsettled one in `entries` and the settled one in `rival`, the bundle is rejected and the verifier does not switch to the rival. |
 | `equivocation` | Two settled siblings. Conflict, state at the predecessor. |
 | `freeze-stored` | After a recorded conflict, a bundle with one sibling still reports conflict. A grant standing at the predecessor is refused. A later replacement does not clear it. |
 | `exit-receipt` | A witness-only replacement settled by the exit key. Accepted, and later heads are by the new witness. |
-| `exit-not-admissible` | An exit receipt on a roster entry, on a replacement that also changes a rule, and on a replacement that drops a standing grant. Pending. |
+| `exit-not-admissible` | An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending. |
 | `exit-is-witness` | A policy whose exit key is its witness key. Rejected. |
 | `exit-conflict` | An exit races a settled ordinary entry. Two exits. Conflict. |
 | `witness-is-member-key` | A policy whose witness key is a member key. Rejected. |
@@ -1392,7 +1769,8 @@ sequence in `intermediate`.
 | `head-past-chain` | Entries 0 to 7 and a head over 9. Rejected. |
 | `head-old-still-stored` | A verified head at 9 that is too old to authorize, then a log ending at 7. Refused. |
 | `head-retired-witness` | A head by a replaced witness over the old prefix, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused. |
-| `chain-longer-wins` | Two valid chains, one extending the other. The longer is used. |
+| `chain-longer-wins` | Two valid chains, one extending the other. The longer is used. After the longer has been verified, the shorter is refused, with a head and with none. |
+| `tip-stored` | A revocation at 2 verified with a head over 1, so the stored head is at 1 and the stored tip at 2. Then the log ending at 1 with the same head. Refused, and the grant is not live. A longer log verified with no head, then the shorter. Refused. A pending entry at 3 stores the tip at 2. A rejected bundle leaves the tip as it was. |
 | `grant-live` | Body, digest, window, and head age all good. |
 | `grant-refused` | Altered body, another group's XID, outside the window, head too old, shape broken, an extra top-level key, a non-canonical body. |
 | `grant-head-age-limit` | Computed age 60 passes `head_age` 60. Age 61 fails. |
@@ -1407,12 +1785,147 @@ sequence in `intermediate`.
 | `unreadable-established` | An unknown kind at sequence 3, approved under `policy` and settled. State at 2, nothing authorized, and still nothing when later given the shorter log with a fresh head. A grant standing at 2 is refused. |
 | `unreadable-not-established` | The same entry with no witness receipt, and with approvals below the `policy` rule. Rejected as evidence, nothing stored, and a later valid entry at that sequence is accepted. |
 | `unreadable-rival` | An established unreadable entry as a rival beside a readable settled entry at the same sequence. Unsupported, stored, in both delivery orders. It is not ignored as a failed rival and is not a conflict. |
-| `unreadable-policy` | A policy entry with an unknown `settle` value and an undefined key. Unreadable, not malformed. An unknown `visibility` likewise. |
+| `unreadable-policy` | A policy entry with an unknown `settle` value and an undefined key. Unreadable, not malformed. An unknown `visibility` likewise. A `mech` with a fifth slot, with a slot left out, with a key that is not text, and one that is not a map. Each unreadable. An unknown `visibility` with `mech` absent. Unreadable. A key that is not text in the body beside an unknown `settle` value. Unreadable. `mech` absent with `visibility` `public`, `visibility` absent with the v1 `mech`, and `policy` absent. Each malformed: rejected, nothing stored. |
 | `anchor-adoption` | An established policy entry at sequence 5 with another `anchor` value. Stops at 4, stored, nothing authorized. |
-| `limits` | 65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. |
+| `limits` | 65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 16 roles, accepted, and with 17, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that. |
 | `bundle-gap` | Entries 0, 1, 3. Rejected. |
-| `rival-ignored` | A rival whose receipt is by another key. The chain is reported as without it. |
+| `rival-ignored` | A rival whose receipt is by another key. The chain is reported as without it. A rival whose parent is not an entry of the chain, and a rival with no parent. Ignored. |
+| `rival-extends` | Entries 0 to 1 with a fresh head over 1, and as a rival the settled revocation at 2. Accept at 1, the head is not current, the grant is not live, and the tip is stored at 2. The same bundle again gives the same result. The bundle without the rival is then refused. An established unreadable entry at 2 as the rival. Unsupported, stored. |
+| `rival-two-settled` | The chain's entry at 1 pending, and two different settled rivals at 1. Conflict, stored. Two different settled rivals at the sequence after the last entry. Conflict, stored, state at the last entry. |
+| `grant-pending` | An entry pending at 3, a grant standing at 2, a fresh head over 2. Pending, the head is not current, and the grant is not live. The bundle that ends at 2 with the same head. Accept, and the grant is live. |
+| `replaced-keys` | The example of §9.2. A second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival against a stored head and tip at 5. Conflict at 1, stored. An unknown-kind entry made the same way. Unsupported at 1, stored. A witness-only replacement at 1 with a receipt by the exit key of that time. Conflict at 1. Their own chain from sequence 1 with a fresh head, on first contact. Accept, and the real log is then refused. The same chain against a stored tip at 5. Refused. The second entry with no receipt. Ignored. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
+
+### 17.1 Names
+
+A vector names a rejection, a pending cause, and a grant refusal by one
+of the strings below. The names are part of conformance: a verifier
+that claims conformance gives the named result for each case. How an
+implementation spells its own error type is its own business. A name is
+not changed once a vector uses it.
+
+A verifier reports one failing rule. For evidence that breaks more than
+one rule this standard does not fix which name is reported, and a
+vector names one only for a case with a single fault (§14).
+
+**Rejections.** The `reason` of a reject verdict.
+
+| Name | Reports | Section |
+|---|---|---|
+| `entry-too-large` | The signed entry is longer than 65,536 bytes. | §4.3, §5.4 |
+| `entry-encoding` | The signed entry is not one canonical dCBOR item, or does not re-encode to the bytes given. | §4.3 |
+| `entry-envelope` | Canonical dCBOR that is not the signed-entry layout. | §4.3 |
+| `entry-unsigned` | An entry with no signature. | §4.3 |
+| `entry-elided` | An elided element anywhere in the entry. | §4.1 |
+| `entry-assertion` | An assertion on the content, or an outer assertion whose predicate is not `'signed'`. | §4.1, §4.3 |
+| `signature-algorithm` | A signature that is not Ed25519 in the layout given, such as ML-DSA. | §2.1, §4.3 |
+| `signature-order` | Signature assertions not in ascending order of assertion digest. | §4.3 |
+| `signature-repeated` | The same signature assertion twice. | §4.3 |
+| `entry-core` | The core map is not the seven pairs with the types given. | §4.1 |
+| `entry-parents` | A parent count other than zero for `group.found` and one for any other kind. | §4.1 |
+| `body-encoding` | The body is not canonical dCBOR, or nests more than 16 deep. | §4.1, §5.4 |
+| `kind-position` | `group.found` after the first entry, or another v1 kind as the first entry. A bundle that starts after the founding entry is reported this way. | §4, §13 |
+| `founding-unreadable` | The first entry has a kind the verifier does not implement. | §15 |
+| `mechanism-unknown` | A founding policy with a `mech` or `visibility` value v1 does not accept. | §5.3 |
+| `xid-mismatch` | The founding entry bytes do not hash to the XID. | §3 |
+| `group-mismatch` | `group` is not the XID. | §14 step 2 |
+| `seq-mismatch` | `seq` is not the prior `seq` plus one. | §14 step 2 |
+| `parent-mismatch` | The parent hash is not the predecessor's entry hash, for a readable entry or an unreadable one. A bundle that skips a sequence is reported this way. | §13, §14 step 2, §15 |
+| `shape-type` | A value of the wrong CBOR type. | §5.2 |
+| `shape-missing-key` | A required key is absent. | §5 |
+| `shape-unknown-key` | A map key the shape does not name, a key that is not text included. | §5.2 |
+| `shape-unsorted` | An array not in ascending order. | §5.2 |
+| `shape-duplicate` | An array with a repeated element. | §5.2 |
+| `shape-empty-optional` | `set`, `drop`, or `keep` present and empty. | §5.2 |
+| `shape-empty-required` | `roster`, `keys`, or `roles` empty. | §5.2 |
+| `shape-length` | An `xid`, `group`, grant digest, or `state` that is not 32 bytes, or a `salt` that is not 16. | §5.2 |
+| `shape-role` | A role that is not 1 to 32 bytes from `a-z`, `0-9`, and `-`. | §5.2 |
+| `shape-version` | A founding body whose `v` is not 1. | §5 |
+| `threshold-form` | A `k` that is not an unsigned number, `"majority"`, or `"all"`. | §5.3 |
+| `key-length` | A bare key that is not 32 bytes. | §2.2 |
+| `key-shape` | A key that is neither a byte string nor the closed map of the tagged form. | §2.2 |
+| `key-ed25519-map` | An Ed25519 key written as a map. | §2.2 |
+| `key-tagged-form` | A key in the tagged form, under the v1 mechanisms. | §2.2 |
+| `key-not-a-point` | 32 bytes that do not decode to a curve point. | §2.1 |
+| `key-non-canonical` | 32 bytes that decode to a point and are not its canonical encoding. | §2.1 |
+| `key-weak` | A point of small order. | §2.1 |
+| `limit-member-keys` | A member with more than 8 keys. | §5.4 |
+| `limit-members` | A roster of more than 256 members. | §5.4 |
+| `limit-founding-keys` | A founding roster of more than 64 keys. | §5.4 |
+| `limit-old-signatures` | More than 64 signatures by old keys. | §5.4 |
+| `limit-added-keys` | More than 16 added keys. | §5.4 |
+| `signature-key-count` | The number of keys supplied is not the number of signatures. | §13 |
+| `signature-invalid` | A signature does not verify under the key supplied for it. | §4.4, §15 |
+| `signature-unattributable` | A supplied key is not a candidate key. | §4.4 |
+| `key-repeated` | One key supplied for two signatures. | §4.4, §15 |
+| `actor-not-member` | `actor` is not a key of a member in the state before the entry, or of the founding roster. | §4.4, §15 |
+| `actor-not-signer` | `actor` is not one of the keys that signed. | §4.4, §15 |
+| `roster-no-change` | A `group.roster` entry with neither `set` nor `drop`. | §6 |
+| `roster-set-and-drop` | An `xid` in both `set` and `drop`. | §6 |
+| `roster-drop-absent` | A `drop` that names no present member. | §6 |
+| `roster-set-unchanged` | A `set` member identical to the member already present. | §6 |
+| `roster-key-moved` | A key under one member before the entry and under another after it. | §6 |
+| `keep-not-standing` | A `keep` digest that is not in the prior `grants`. | §6 |
+| `delegate-standing` | A `group.delegate` whose digest is already standing. | §6 |
+| `revoke-not-standing` | A `group.revoke` whose digest is not standing. | §6 |
+| `no-op` | A result equal to the prior state apart from `seq`. | §6 |
+| `key-shared` | A key under two members in the resulting state. | §7 |
+| `witness-is-member-key` | The witness key is a member key. | §7 |
+| `exit-is-member-key` | The exit key is a member key. | §7 |
+| `exit-is-witness` | The exit key is the witness key. | §7 |
+| `rule-absent` | The policy has no rule for the kind. | §8 |
+| `rule-not-met` | The rule for the kind is not met. | §8, §8.1 |
+| `guard-not-met` | A rule that names a role the roster entry affects is not met. | §8.3 |
+| `lockout-no-holder` | In the resulting state a rule's role has no holder. | §8.4 |
+| `lockout-k-zero` | In the resulting state a numeric `k` is zero. | §8.4 |
+| `lockout-k-above-holders` | In the resulting state a numeric `k` is greater than the number of holders. | §8.4 |
+| `lockout-over-48` | In the resulting state a rule needs more than 48 members. | §8.4 |
+| `acceptance-member-unsigned` | A member who gains a role did not sign with a key it holds after the entry. | §8.5 |
+| `acceptance-key-unsigned` | An added key did not sign. | §8.5 |
+| `state-digest-mismatch` | The verifier's state digest is not the body's `state`. | §5.1 |
+| `unreadable-not-approved` | An unreadable entry whose signatures by old keys do not meet the prior `policy` rule. | §15 check 3 |
+| `unreadable-unsettled` | An unreadable entry that passes checks 1 to 3 and has no receipt by the witness of the policy before it. | §15 check 4 |
+| `unsupported` | An established unreadable entry, found in this bundle or stored. The group is unsupported from its sequence. | §14, §15 |
+| `bundle-encoding` | The bundle is not one canonical dCBOR item. | §2, §13 |
+| `bundle-shape` | The bundle, a `Settled`, or the head is not the shape given. | §13 |
+| `sibling-settled` | The chain's entry at a sequence is pending and a settled rival is there. | §9, §13 |
+| `head-rollback` | The log does not extend the stored head. | §10 |
+| `head-past-chain` | The head's sequence is past the last settled entry of the chain. | §10 |
+| `head-entry-mismatch` | The head's entry hash is not the entry at its sequence. | §10 |
+| `head-signature` | The head does not verify under the witness named in the state at its sequence. | §10 |
+| `head-future` | The head's time is more than 60 seconds ahead of the verifier's clock. | §10 |
+| `head-nonce` | The verifier sent a nonce and the head does not carry it. | §10 |
+
+**Pending causes.** The `cause` of a pending verdict: why the receipt on
+an approved entry is not a settlement record.
+
+| Name | Reports | Section |
+|---|---|---|
+| `receipt-invalid` | The receipt does not verify under the admissible key over this entry's transcript: another key, group, sequence, entry, or time. | §9 |
+| `receipt-expired` | The receipt's time is later than the entry's `exp`. | §8.6, §9 |
+| `exit-absent` | An exit receipt on a witness-only replacement whose prior policy has no `exit` key. | §9.4 |
+| `exit-not-admissible` | An exit receipt on an entry where it is not admissible: any entry other than a witness-only replacement, the founding entry included. | §9.4 |
+
+**Grant refusals.** The `reason` of a grant that is not live.
+
+| Name | Reports | Section |
+|---|---|---|
+| `log-rejected` | The verdict is reject, for a reason other than `unsupported`. | §11, §14 |
+| `log-pending` | The verdict is pending. | §11, §14 |
+| `group-conflict` | The verdict is conflict. | §9.3, §11 |
+| `group-unsupported` | The verdict is reject with the reason `unsupported`. | §11, §15 |
+| `grant-encoding` | The body is not canonical dCBOR, or nests more than 16 deep. | §5.4, §11 |
+| `grant-shape` | A value of the wrong type, a required key absent, `holder` or `scope` not a map with text keys, or `scope.kind` absent or not text. | §11 |
+| `grant-unknown-key` | A top-level key the `Grant` map does not name. | §11 |
+| `grant-version` | `v` is not 1. | §11 |
+| `grant-length` | `group` is not 32 bytes, or `salt` is not 16. | §11 |
+| `grant-head-age-zero` | `head_age` is zero. | §11 |
+| `grant-group` | `group` is not the XID. | §11 |
+| `grant-no-head` | The bundle carries no head. | §10, §11 |
+| `grant-head-behind` | The head is not current: it is over an earlier entry, or a settled rival extends the chain. | §10, §11, §13 |
+| `grant-not-standing` | The digest of the presented body is not standing in the state at the head. | §11 |
+| `grant-window` | `nbf` is after `exp`, or the verifier's clock is outside `nbf` to `exp`. | §11 |
+| `grant-head-too-old` | The head's age is greater than `head_age`. | §11 |
 
 ---
 
