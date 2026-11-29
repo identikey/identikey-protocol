@@ -465,7 +465,8 @@ Fixed in v1.
   at most 64 keys, all of them sign, and it carries no other signature.
 - No rule may need more than 48 members (§8.4).
 - A state holds at most 1,024 standing grants.
-- A body nests at most 16 deep. So does a grant body (§11).
+- A body nests at most 16 deep. So do a grant body (§11) and a bundle
+  (§13).
 - A signed entry is at most 65,536 bytes.
 
 Evidence over a limit is rejected, not truncated. A verifier given 65
@@ -500,7 +501,10 @@ at the item itself.
 
 The limit is on a body, meaning the item that the core map's `body`
 byte string encodes, and on a presented grant body. Each is counted
-from its own top. The signed entry around a body is not counted.
+from its own top. The signed entry around a body is not counted. A
+bundle is held to the same depth, counted from the bundle map (§13). A
+bundle whose `keys` hold `Key`s has depth 5 at most, and 4 when every
+key is in the default form.
 
 A `PolicyBody` has depth 4: the body map is 1, `policy` is 2, `rules`
 is 3, and a `Rule` is 4. `mech` and `witness` reach 3. A `FoundBody`
@@ -952,6 +956,14 @@ None of these needs a current member or the current witness. The `exp`
 of such an entry and the time on its receipt are whatever the signers
 write, so expiry (§8.6) limits none of it.
 
+A verifier could ignore a rival below its stored tip. That would keep a
+verifier that is in step with the group running against the freeze and
+the stop. v1 does not do it. The same rule would hide a real
+equivocation by a witness, and a verifier that has seen two settlement
+records at one sequence cannot tell which branch is the honest one. v1
+stops on the evidence. What lets a verifier choose is the anchor
+(§9.5).
+
 What limits this in v1:
 
 - An honest witness never signs a second receipt at a sequence, in
@@ -983,11 +995,19 @@ quorum and the witness key or exit key of the same sequence can come
 into the same hands, and no later entry changes that. Removing it needs
 a place every verifier can check (§9.5).
 
-Advice to witness operators and to members: a witness that has been
-replaced destroys its key, and a member whose key has been rotated out
-destroys the old key. A destroyed key cannot be stolen or misused
-later. This is advice. A verifier cannot check it, and no statement in
-this standard rests on it.
+Advice to witness operators, to members, and to the holders of an exit
+key: a witness that has been replaced destroys its key, a member whose
+key has been rotated out destroys the old key, and the holders of an
+exit key that has been replaced destroy it. A destroyed key cannot be
+stolen or misused later. The advice is worth only this much: it helps
+where the old key is in fact destroyed, every copy of it, and nobody
+can verify that. A verifier cannot check it, and no statement in this
+standard rests on it.
+
+Advice to owners: a witness that is replaced through the exit path
+(§9.4) takes no part in its own replacement and may not know of it. It
+may go on signing heads over the old prefix in good faith. Tell it,
+where you can.
 
 ### 9.3 Freeze
 
@@ -1139,10 +1159,15 @@ head = Ed25519(
 - A head names an entry of the chain the verifier holds: its sequence
   is not past the last entry, and its entry hash is the entry at that
   sequence. A head that names anything else is rejected.
-- A head that verifies is accepted and stored, whatever its age. Age
-  matters only to the freshness rule of an action.
-- A verifier keeps the highest head it has accepted per XID. It refuses
-  a log that does not extend that head.
+- A head that verifies is accepted, whatever its age. Age matters only
+  to the freshness rule of an action.
+- A verifier keeps the highest head it has accepted per XID. Heads are
+  ordered by sequence, then by time. A head that verifies is stored
+  when the verdict is accept or pending and it is higher than the
+  stored head. A head that verifies and is lower than the stored one is
+  accepted for this call and is not stored. Under any other verdict the
+  stored head is left as it was.
+- A verifier refuses a log that does not extend the stored head.
 - A verifier also keeps the **tip** per XID: the sequence and entry
   hash of the last settled entry of the longest chain it has verified
   for the group. When the verdict is accept, the tip is the last entry
@@ -1170,8 +1195,10 @@ head = Ed25519(
   verifier that sent none does not interpret the nonce.
 - A bundle whose head fails a check above is rejected: the head's
   signature, its time, the entry it names, or the nonce. The verifier
-  does not set the head aside and accept the log without it. A conflict
-  or an unsupported finding still governs the verdict (§9.3, §15).
+  does not set the head aside and accept the log without it.
+- Under a conflict or an unsupported finding, stored or found in the
+  bundle, the head is not checked. The finding governs the verdict
+  (§9.3, §15), and the stored head is left as it was.
 - A log that verifies without a head that meets the caller's freshness
   rule authorizes no new action.
 - A relying party that checks a grant in use requires a head no older
@@ -1319,6 +1346,32 @@ LogBundle    := { "v": 1,
 The sorting rule of §5.2 covers bodies and `State`. It does not cover
 a bundle: `keys` is in wire order, and `entries` is in sequence order.
 
+A bundle is one canonical dCBOR item that nests at most 16 deep,
+counted as §5.4 says. One that is not is rejected (`bundle-encoding`).
+Its shape is then exactly the one above. A bundle that breaks any of
+the following is rejected (`bundle-shape`):
+
+- `LogBundle`, each `Settled`, and `head` are closed maps. Every key is
+  text, and every key written above without `?` is present.
+- `v` is the unsigned integer 1.
+- `entries` is an array and is not empty. `rival`, when present, is an
+  array and is not empty.
+- In a `Settled`, `op` is a byte string, `keys` is an array and is not
+  empty, `by` is the text `witness` or the text `exit`, `time` is an
+  unsigned integer, and `receipt` is a byte string of 64 bytes.
+- In `head`, `seq` and `time` are unsigned integers, `entry` and
+  `nonce` are byte strings of 32 bytes, and `sig` is a byte string of
+  64 bytes.
+
+Both are rejections of the evidence. They name no sequence, and the
+stored record stands unchanged.
+
+What `keys` holds is checked with its entry and not with the bundle.
+`keys` has one key per signature of `op`, in wire order. A `keys` of
+another length, or an element that is not a `Key` (§2.2), rejects that
+entry as presented, at its sequence (§4.4). In `rival` it makes the
+rival one that fails a check, and the rival is ignored.
+
 `entries` is the whole chain in order, from sequence 0, with no gap. A
 bundle that starts later or skips a sequence is rejected.
 
@@ -1366,12 +1419,14 @@ stores it.
 
 A bundle has no size limit in this standard. A log only grows, and a v1
 verifier replays from the founding entry (§5.1), so a long log is a
-large bundle. A verifier may cap the bytes it reads. A verifier that
-refuses a bundle for its size has refused the evidence. It gives no
-verdict on the group, it stores nothing, and what it has already stored
-stands. Reading a long log from a starting point other than the
-founding entry needs the trust anchor that §5.1 says v1 does not
-define.
+large bundle. A verifier may be given a cap on the bytes of a bundle. A
+bundle over the cap is rejected (`bundle-too-large`). That is a
+rejection of the evidence, like the rejection of a bundle that is not
+canonical dCBOR, and it says nothing about the group. The stored record
+stands unchanged. A stored conflict or unsupported finding still
+governs the verdict, as it does whatever the verifier is given (§9.3,
+§15). Reading a long log from a starting point other than the founding
+entry needs the trust anchor that §5.1 says v1 does not define.
 
 `by` says which label and which key the receipt uses. `head.entry` is
 the entry hash at `head.seq`.
@@ -1385,7 +1440,8 @@ deployment matter and is not authority.
 ## 14. Verifier
 
 Input: the group XID, a bundle, the verifier's stored record for that
-XID if any, the current time, and optionally a nonce and a grant body.
+XID if any, the current time, and optionally a nonce, a grant body,
+and a cap on the size of the bundle (§13).
 
 Output, one of four:
 
@@ -1417,7 +1473,10 @@ What a verifier stores per XID, all of it with the same durability:
 - a sequence it could not read (§15).
 
 The record holds these four things. Its byte encoding is described in
-§17, and the vector files there fix it.
+§17, and the vector files there fix it. The bytes do not carry the XID.
+The caller keeps one record per XID and gives the verifier the record
+for the XID it names. Where §9.3 and §15 say the XID is stored, that is
+how.
 
 For each entry, against the state at its predecessor:
 
@@ -1670,10 +1729,9 @@ cases to `acceptance-missing`, `receipt-times-not-compared`,
 of the chain from `rival-ignored` to `rival-extends`, with another
 result. It added `tip` to the stored record, so most stored records
 change. Until the files are regenerated, the new slots have no file and
-the others follow the earlier text. Three rules it added have no name
-in §17.1 yet: a member with more than 16 roles, a `group.delegate` past
-1,024 standing grants (§5.4), and a bundle that does not have the
-stored tip (§10). Each gets a name there before a vector uses it.
+the others follow the earlier text. It also added four names to §17.1:
+`limit-member-roles`, `limit-grants`, `tip-rollback`, and
+`bundle-too-large`.
 
 A file is a JSON object with `format` (`identikey-group-v1-vectors/1`),
 `slot`, `covers` (the row below), `seeds`, and `cases`. Byte strings are
@@ -1850,6 +1908,7 @@ vector names one only for a case with a single fault (§14).
 | `key-non-canonical` | 32 bytes that decode to a point and are not its canonical encoding. | §2.1 |
 | `key-weak` | A point of small order. | §2.1 |
 | `limit-member-keys` | A member with more than 8 keys. | §5.4 |
+| `limit-member-roles` | A member with more than 16 roles. | §5.4 |
 | `limit-members` | A roster of more than 256 members. | §5.4 |
 | `limit-founding-keys` | A founding roster of more than 64 keys. | §5.4 |
 | `limit-old-signatures` | More than 64 signatures by old keys. | §5.4 |
@@ -1867,6 +1926,7 @@ vector names one only for a case with a single fault (§14).
 | `roster-key-moved` | A key under one member before the entry and under another after it. | §6 |
 | `keep-not-standing` | A `keep` digest that is not in the prior `grants`. | §6 |
 | `delegate-standing` | A `group.delegate` whose digest is already standing. | §6 |
+| `limit-grants` | A `group.delegate` when 1,024 grants already stand. | §5.4, §6 |
 | `revoke-not-standing` | A `group.revoke` whose digest is not standing. | §6 |
 | `no-op` | A result equal to the prior state apart from `seq`. | §6 |
 | `key-shared` | A key under two members in the resulting state. | §7 |
@@ -1886,10 +1946,12 @@ vector names one only for a case with a single fault (§14).
 | `unreadable-not-approved` | An unreadable entry whose signatures by old keys do not meet the prior `policy` rule. | §15 check 3 |
 | `unreadable-unsettled` | An unreadable entry that passes checks 1 to 3 and has no receipt by the witness of the policy before it. | §15 check 4 |
 | `unsupported` | An established unreadable entry, found in this bundle or stored. The group is unsupported from its sequence. | §14, §15 |
-| `bundle-encoding` | The bundle is not one canonical dCBOR item. | §2, §13 |
-| `bundle-shape` | The bundle, a `Settled`, or the head is not the shape given. | §13 |
+| `bundle-too-large` | The bundle is over the cap the verifier was given. | §13 |
+| `bundle-encoding` | The bundle is not one canonical dCBOR item, or nests more than 16 deep. | §2, §13 |
+| `bundle-shape` | The bundle, a `Settled`, or the head is not the shape given: a closed map with its required keys, types, and lengths, `v` 1, `by` `witness` or `exit`, no empty array. | §13 |
 | `sibling-settled` | The chain's entry at a sequence is pending and a settled rival is there. | §9, §13 |
 | `head-rollback` | The log does not extend the stored head. | §10 |
+| `tip-rollback` | The bundle does not have the stored tip entry at the tip's sequence. | §10 |
 | `head-past-chain` | The head's sequence is past the last settled entry of the chain. | §10 |
 | `head-entry-mismatch` | The head's entry hash is not the entry at its sequence. | §10 |
 | `head-signature` | The head does not verify under the witness named in the state at its sequence. | §10 |
