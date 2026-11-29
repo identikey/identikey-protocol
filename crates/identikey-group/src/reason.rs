@@ -180,6 +180,38 @@ pub enum Reason {
     /// An unreadable entry whose old-key signatures do not meet the prior
     /// `policy` rule (§15 check 3).
     UnreadableNotApproved,
+
+    // --- stage 2: settlement, bundle, head (§9, §10, §13, §15) --------------
+    /// The bundle is not one deterministic CBOR item (§2, §13).
+    BundleEncoding,
+    /// The bundle, a `Settled`, or the head is not the shape of §13: a closed
+    /// map with the types and lengths given there, `v` 1, `by` `witness` or
+    /// `exit`, no empty array.
+    BundleShape,
+    /// An unreadable entry that passed §15 checks 1 to 3 has no receipt by the
+    /// witness of the policy before it (§15 check 4). Not established.
+    UnreadableUnsettled,
+    /// An established unreadable entry (§15): the group is unsupported from
+    /// this sequence. The one rejection that is about the group and stored.
+    Unsupported,
+    /// The chain's entry at this sequence has no settlement record and a rival
+    /// at the same sequence has one (§9): the rival is effective and the
+    /// chain's entry is rejected.
+    SiblingSettled,
+    /// The log does not extend the highest head stored for the group (§10).
+    HeadRollback,
+    /// The head's sequence is past the last settled entry (§10).
+    HeadPastChain,
+    /// The head's entry hash is not the entry at its sequence (§10, §13).
+    HeadEntryMismatch,
+    /// The head does not verify under the witness of the state at its
+    /// sequence (§10).
+    HeadSignature,
+    /// The head's time is more than 60 seconds ahead of the verifier's clock
+    /// (§10).
+    HeadFuture,
+    /// The verifier sent a nonce and the head does not carry it (§10).
+    HeadNonce,
 }
 
 impl Reason {
@@ -257,6 +289,17 @@ impl Reason {
         Reason::AcceptanceKeyUnsigned,
         Reason::StateDigestMismatch,
         Reason::UnreadableNotApproved,
+        Reason::BundleEncoding,
+        Reason::BundleShape,
+        Reason::UnreadableUnsettled,
+        Reason::Unsupported,
+        Reason::SiblingSettled,
+        Reason::HeadRollback,
+        Reason::HeadPastChain,
+        Reason::HeadEntryMismatch,
+        Reason::HeadSignature,
+        Reason::HeadFuture,
+        Reason::HeadNonce,
     ];
 
     /// The stable name a vector file uses for this reason.
@@ -334,6 +377,17 @@ impl Reason {
             Reason::AcceptanceKeyUnsigned => "acceptance-key-unsigned",
             Reason::StateDigestMismatch => "state-digest-mismatch",
             Reason::UnreadableNotApproved => "unreadable-not-approved",
+            Reason::BundleEncoding => "bundle-encoding",
+            Reason::BundleShape => "bundle-shape",
+            Reason::UnreadableUnsettled => "unreadable-unsettled",
+            Reason::Unsupported => "unsupported",
+            Reason::SiblingSettled => "sibling-settled",
+            Reason::HeadRollback => "head-rollback",
+            Reason::HeadPastChain => "head-past-chain",
+            Reason::HeadEntryMismatch => "head-entry-mismatch",
+            Reason::HeadSignature => "head-signature",
+            Reason::HeadFuture => "head-future",
+            Reason::HeadNonce => "head-nonce",
         }
     }
 

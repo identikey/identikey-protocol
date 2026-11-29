@@ -87,3 +87,116 @@ fn garbage_never_panics() {
         ));
     }
 }
+
+// ---------------------------------------------------------------------------
+// `verify`: bundles, stored records, and grant bodies
+// ---------------------------------------------------------------------------
+
+use identikey_group::{
+    stored::{Stored, StoredConflict, StoredHead},
+    vectors, verify, Input,
+};
+
+fn run(xid: [u8; 32], bundle: &[u8], stored: Option<&Stored>, now: u64, grant: Option<&[u8]>) {
+    for nonce in [None, Some([0u8; 32])] {
+        let _ = verify(&Input { xid, bundle, stored, now, nonce, grant });
+    }
+}
+
+/// Every step of every `step`-th vector case, as inputs to mutate.
+fn sample(step: usize) -> Vec<vectors::VInput> {
+    vectors::files()
+        .into_iter()
+        .flat_map(|f| f.cases)
+        .flat_map(|c| c.steps)
+        .map(|s| s.input)
+        .filter(|i| i.bundle.len() < 30_000)
+        .step_by(step)
+        .collect()
+}
+
+#[test]
+fn mutated_bundles_never_panic() {
+    let stored = Stored {
+        head: Some(StoredHead { seq: 2, entry_hash: [7; 32], time: 9 }),
+        conflict: None,
+        unsupported: None,
+    };
+    for input in sample(9) {
+        let b = &input.bundle;
+        for cut in (0..b.len()).step_by((b.len() / 10).max(1)) {
+            run(input.xid, &b[..cut], None, input.now, None);
+        }
+        for pos in (0..b.len()).step_by((b.len() / 20).max(1)) {
+            for delta in [1u8, 0x80] {
+                let mut m = b.clone();
+                m[pos] = m[pos].wrapping_add(delta);
+                run(input.xid, &m, Some(&stored), input.now, input.grant.as_deref());
+            }
+        }
+        // Times at the edges of u64.
+        for now in [0, u64::MAX] {
+            run(input.xid, b, Some(&stored), now, input.grant.as_deref());
+        }
+    }
+    for garbage in [&[][..], &[0xa0], &[0xa1, 0x61, 0x76, 0x01], &[0xff; 64], &[0x9f, 0xff]] {
+        run([0; 32], garbage, None, 0, Some(garbage));
+    }
+}
+
+#[test]
+fn mutated_stored_records_never_panic() {
+    let full = Stored {
+        head: Some(StoredHead { seq: u64::MAX, entry_hash: [1; 32], time: u64::MAX }),
+        conflict: Some(StoredConflict::new(u64::MAX, [3; 32], [2; 32])),
+        unsupported: Some(0),
+    };
+    let bytes = full.encode();
+    let inputs = sample(25);
+    for pos in 0..bytes.len() {
+        for delta in [1u8, 0xff] {
+            let mut m = bytes.clone();
+            m[pos] = m[pos].wrapping_add(delta);
+            for cut in [m.len(), m.len() / 2] {
+                if let Ok(s) = Stored::decode(&m[..cut]) {
+                    for input in &inputs {
+                        run(input.xid, &input.bundle, Some(&s), input.now, None);
+                    }
+                }
+            }
+        }
+    }
+    // Records with extreme values, decoded or not.
+    for s in [full, Stored::default()] {
+        for input in &inputs {
+            run(input.xid, &input.bundle, Some(&s), input.now, input.grant.as_deref());
+        }
+    }
+}
+
+#[test]
+fn mutated_grant_bodies_never_panic() {
+    let with_grant: Vec<vectors::VInput> = vectors::files()
+        .into_iter()
+        .filter(|f| f.slot.starts_with("grant-"))
+        .flat_map(|f| f.cases)
+        .flat_map(|c| c.steps)
+        .map(|s| s.input)
+        .filter(|i| i.grant.is_some())
+        .take(6)
+        .collect();
+    assert!(!with_grant.is_empty());
+    for input in &with_grant {
+        let g = input.grant.clone().unwrap();
+        for cut in 0..g.len() {
+            run(input.xid, &input.bundle, None, input.now, Some(&g[..cut]));
+        }
+        for pos in 0..g.len() {
+            let mut m = g.clone();
+            m[pos] = m[pos].wrapping_add(1);
+            run(input.xid, &input.bundle, None, input.now, Some(&m));
+        }
+        let deep = [vec![0xa1, 0x66], b"holder".to_vec(), vec![0x81; 5_000]].concat();
+        run(input.xid, &input.bundle, None, input.now, Some(&deep));
+    }
+}

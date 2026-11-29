@@ -61,6 +61,7 @@ pub const WITNESS: u8 = 200;
 pub const EXIT: u8 = 201;
 pub const WITNESS2: u8 = 202;
 pub const EXIT2: u8 = 203;
+pub const WITNESS3: u8 = 204;
 
 /// The founding salt every case uses unless it needs a rival founding.
 pub const SALT: [u8; 16] = [0x5a; 16];
@@ -149,8 +150,9 @@ pub enum Expect {
     /// The entry at `seq` is rejected for `reason`.
     Rejected { seq: u64, reason: Reason },
     /// The entry at `seq` is unreadable and passes §15 checks 1 to 3.
-    /// Whether it is established needs a receipt (stage 2).
-    Unreadable { seq: u64, reason: Unreadable },
+    /// Whether it is established needs a receipt (stage 2). `state` is the
+    /// state before it, from the model.
+    Unreadable { seq: u64, reason: Unreadable, state: State },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +161,10 @@ pub struct Case {
     pub name: String,
     pub xid: [u8; 32],
     pub entries: Vec<Presentation>,
+    /// The witness key admissible for each entry (§9), from the model: the
+    /// witness the founding entry names, then the witness of the state
+    /// before each later entry. The stage-2 vectors settle with it.
+    pub witness: Vec<Key>,
     pub expect: Expect,
 }
 
@@ -192,7 +198,7 @@ pub fn run(case: &Case) -> Result<(), String> {
         (Expect::Rejected { seq, reason }, Err(e)) if e.seq == *seq && e.reason == *reason => {
             Ok(())
         }
-        (Expect::Unreadable { seq, reason }, Ok(r))
+        (Expect::Unreadable { seq, reason, .. }, Ok(r))
             if r.unreadable.as_ref().is_some_and(|u| u.seq == *seq && u.reason == *reason) =>
         {
             Ok(())
@@ -271,6 +277,8 @@ pub fn founding(
 pub struct Chain {
     pub xid: [u8; 32],
     pub entries: Vec<Presentation>,
+    /// The witness admissible for each entry, as in [`Case::witness`].
+    pub witness: Vec<Key>,
     pub state: State,
     pub last: [u8; 32],
 }
@@ -292,6 +300,7 @@ impl Chain {
         Chain {
             xid: signed.content.xid(),
             entries: vec![Presentation::of(signed)],
+            witness: vec![state.policy.witness.clone()],
             state,
             last: signed.content.entry_hash(),
         }
@@ -396,6 +405,7 @@ impl Chain {
     /// Append an entry that applies, with the state it gives.
     pub fn then(mut self, (signed, state): (SignedEntry, State)) -> Chain {
         self.entries.push(Presentation::of(&signed));
+        self.witness.push(self.state.policy.witness.clone());
         self.last = signed.content.entry_hash();
         self.state = state;
         self
@@ -415,6 +425,7 @@ impl Chain {
     ) -> Case {
         let mut c = self.case(slot, name, Expect::Rejected { seq: self.seq(), reason });
         c.entries.push(p);
+        c.witness.push(self.state.policy.witness.clone());
         c
     }
 
@@ -426,13 +437,21 @@ impl Chain {
         p: Presentation,
         reason: Unreadable,
     ) -> Case {
-        let mut c = self.case(slot, name, Expect::Unreadable { seq: self.seq(), reason });
+        let mut c = self.case(slot, name, Expect::Unreadable { seq: self.seq(), reason, state: self.state.clone() });
         c.entries.push(p);
+        c.witness.push(self.state.policy.witness.clone());
         c
     }
 
     fn case(&self, slot: &'static str, name: &str, expect: Expect) -> Case {
-        Case { slot, name: name.to_owned(), xid: self.xid, entries: self.entries.clone(), expect }
+        Case {
+            slot,
+            name: name.to_owned(),
+            xid: self.xid,
+            entries: self.entries.clone(),
+            witness: self.witness.clone(),
+            expect,
+        }
     }
 }
 
@@ -447,9 +466,10 @@ pub fn founding_all(roster: &[Member], policy: &Policy, actor: u8) -> (SignedEnt
 }
 
 /// The seed of a key made by [`key`]. Searches the seed space.
-pub fn seed_of(k: &Key) -> u8 {
-    (0u8..=255).find(|s| key(*s) == *k).expect("a key from a one-byte seed")
-}
+pub fn seed_of(k: &Key) -> u8 { try_seed_of(k).expect("a key from a one-byte seed") }
+
+/// The seed of a key made by [`key`], if it is one.
+pub fn try_seed_of(k: &Key) -> Option<u8> { (0u8..=255).find(|s| key(*s) == *k) }
 
 /// A founding case: one entry, its own XID.
 pub fn founding_case(slot: &'static str, name: &str, signed: &SignedEntry, expect: Expect) -> Case {
@@ -458,8 +478,21 @@ pub fn founding_case(slot: &'static str, name: &str, signed: &SignedEntry, expec
         name: name.to_owned(),
         xid: signed.content.xid(),
         entries: vec![Presentation::of(signed)],
+        witness: vec![founding_witness(&signed.content)],
         expect,
     }
+}
+
+/// The witness key a founding content names, read from its raw body; the
+/// fixed witness when the body does not name a 32-byte one.
+pub fn founding_witness(content: &Content) -> Key {
+    CBOR::try_from_data(&content.body)
+        .ok()
+        .and_then(|b| b.as_map().and_then(|m| m.get::<&str, CBOR>("policy")))
+        .and_then(|p| p.as_map().and_then(|m| m.get::<&str, CBOR>("witness")))
+        .and_then(|w| w.as_map().and_then(|m| m.get::<&str, CBOR>("key")))
+        .and_then(|k| k.as_byte_string().and_then(|b| <[u8; 32]>::try_from(b).ok()))
+        .map_or_else(|| key(WITNESS), Key::Ed25519)
 }
 
 // ---------------------------------------------------------------------------
@@ -660,6 +693,7 @@ pub fn signed_entry_bytes() -> Vec<Case> {
         name: name.to_owned(),
         xid,
         entries: vec![p],
+        witness: vec![key(WITNESS)],
         expect: Expect::Rejected { seq: 0, reason },
     };
     vec![
@@ -852,7 +886,7 @@ pub fn key_default_bytes() -> Vec<Case> {
 }
 
 /// Five entries on three owners, so an adoption lands at sequence 5.
-fn five_entries() -> Chain {
+pub fn five_entries() -> Chain {
     let mut g = three_owners(2);
     for n in 1..=4 {
         g = g.clone().then(g.delegate(grant(n), A, &[A, B]));
@@ -973,7 +1007,8 @@ pub fn entry_shape() -> Vec<Case> {
     nc_body.body = vec![0x18, 0x01];
     let nc_body = sign(nc_body, &[A, B]);
 
-    let unsigned = Presentation { signed: e.content.entry_bytes(), keys: vec![] };
+    // A bundle carries at least one key per entry (§13), so one is supplied.
+    let unsigned = Presentation { signed: e.content.entry_bytes(), keys: vec![key(A)] };
     vec![
         g.rejected(
             s,
@@ -1750,7 +1785,7 @@ pub fn threshold_form_unknown() -> Vec<Case> {
 }
 
 /// Three entries, so an unreadable entry lands at sequence 3.
-fn three_entries() -> Chain {
+pub fn three_entries() -> Chain {
     let g = three_owners(2);
     let g = g.clone().then(g.delegate(grant(1), A, &[A, B]));
     g.clone().then(g.delegate(grant(2), A, &[A, B]))

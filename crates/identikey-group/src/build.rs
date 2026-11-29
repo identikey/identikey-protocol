@@ -1,8 +1,9 @@
 //! Builders: the crate writes what it reads.
 //!
-//! Entries of each of the five kinds, and co-signing. Signing takes a seed.
-//! The verifier never calls into this module. A builder writes what it is
-//! given: it does not sort a roster or check a rule, so it can also write the
+//! Entries of each of the five kinds, co-signing, receipts, exit receipts,
+//! heads, grant bodies and digests, and bundles. Signing takes a seed. The
+//! verifier never calls into this module. A builder writes what it is given:
+//! it does not sort a roster or check a rule, so it can also write the
 //! malformed and unauthorized entries the tests need.
 
 use dcbor::{Map, CBOR};
@@ -10,8 +11,12 @@ use ed25519_dalek::{Signer as _, SigningKey};
 
 use crate::{
     body::{FoundBody, GrantBody, PolicyBody, RosterBody},
+    bundle::{Bundle, Settled},
     entry::{self, FORMAT_VERSION, OP_TYPE},
+    grant::{self, Grant},
+    head::{self, Head},
     key::Key,
+    settle::{self, By},
 };
 
 /// An Ed25519 signer from a 32-byte RFC 8032 seed. Signing is deterministic.
@@ -154,4 +159,56 @@ impl SignedEntry {
     pub fn to_bytes(&self) -> Vec<u8> {
         entry::signed_entry_bytes(&self.content.entry_bytes(), &self.signatures())
     }
+}
+
+/// A receipt (§9) or an exit receipt (§9.4): `signer` signs the transcript
+/// for `by` over `xid`, `seq`, `entry_hash`, and `time`.
+pub fn receipt(
+    signer: &Signer,
+    by: By,
+    xid: &[u8; 32],
+    seq: u64,
+    entry_hash: &[u8; 32],
+    time: u64,
+) -> [u8; 64] {
+    signer.sign(&settle::transcript(by, xid, seq, entry_hash, time))
+}
+
+/// A `Settled` (§13) for a signed entry at `seq`, with a receipt `signer`
+/// makes under `by` at `time`.
+pub fn settled(
+    entry: &SignedEntry,
+    signer: &Signer,
+    by: By,
+    xid: &[u8; 32],
+    seq: u64,
+    time: u64,
+) -> Settled {
+    let sig = receipt(signer, by, xid, seq, &entry.content.entry_hash(), time);
+    Settled { op: entry.to_bytes(), keys: entry.keys(), by, time, receipt: sig }
+}
+
+/// A head (§10) that `signer` signs over `seq` and `entry_hash` at `time`,
+/// answering `nonce` (all zero for none).
+pub fn head(
+    signer: &Signer,
+    xid: &[u8; 32],
+    seq: u64,
+    entry_hash: &[u8; 32],
+    time: u64,
+    nonce: [u8; 32],
+) -> Head {
+    let sig = signer.sign(&head::transcript(xid, seq, entry_hash, time, &nonce));
+    Head { seq, entry: *entry_hash, time, nonce, sig }
+}
+
+/// A grant body's bytes (§11).
+pub fn grant_body(grant: &Grant) -> Vec<u8> { grant.encoded() }
+
+/// The digest of a grant body's bytes (§11).
+pub fn grant_digest(body: &[u8]) -> [u8; 32] { grant::digest(body) }
+
+/// A bundle's bytes (§13).
+pub fn bundle(entries: Vec<Settled>, rival: Vec<Settled>, head: Option<Head>) -> Vec<u8> {
+    Bundle { entries, rival, head }.to_bytes()
 }

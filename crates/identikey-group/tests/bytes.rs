@@ -190,3 +190,46 @@ fn every_reason_has_a_distinct_stable_name() {
         assert_eq!(Reason::from_name(r.name()), Some(*r));
     }
 }
+
+#[test]
+fn receipt_exit_head_and_grant_bytes_by_hand() {
+    use identikey_group::{grant, head, settle, vectors, By};
+    let xid = [0x11u8; 32];
+    let hash = [0x22u8; 32];
+    let nonce = [0x33u8; 32];
+    let fields = |label: &[u8], seq: u64, time: u64| {
+        let mut t = label.to_vec();
+        t.push(0);
+        t.extend_from_slice(&xid);
+        t.extend_from_slice(&seq.to_be_bytes());
+        t.extend_from_slice(&hash);
+        t.extend_from_slice(&time.to_be_bytes());
+        t
+    };
+    let settle_t = fields(b"identikey/group/settle/v1", 7, 0x0102_0304_0506_0708);
+    assert_eq!(settle::transcript(By::Witness, &xid, 7, &hash, 0x0102_0304_0506_0708), settle_t);
+    assert_eq!(settle_t.len(), 25 + 1 + 32 + 8 + 32 + 8);
+    assert_eq!(&settle_t[58..66], &[0, 0, 0, 0, 0, 0, 0, 7]);
+    let exit_t = fields(b"identikey/group/exit/v1", 7, 9);
+    assert_eq!(settle::transcript(By::Exit, &xid, 7, &hash, 9), exit_t);
+    let mut head_t = fields(b"identikey/group/head/v1", 7, 9);
+    head_t.extend_from_slice(&nonce);
+    assert_eq!(head::transcript(&xid, 7, &hash, 9, &nonce), head_t);
+    let body = [0xa0u8];
+    let digest = sha256(&[&b"identikey/group/grant/v1\0"[..], &body].concat());
+    assert_eq!(grant::digest(&body), digest);
+    // The generator's own hand-written versions agree.
+    assert_eq!(
+        vectors::receipt_transcript(By::Witness, &xid, 7, &hash, 9),
+        fields(b"identikey/group/settle/v1", 7, 9)
+    );
+    assert_eq!(vectors::head_transcript(&xid, 7, &hash, 9, &nonce), head_t);
+    assert_eq!(vectors::grant_digest(&body), digest);
+    // A head's age and the 60-second bound.
+    assert_eq!(head::age(100, 40), 60);
+    assert_eq!(head::age(100, 160), 0);
+    assert!(!head::too_far_ahead(100, 160));
+    assert!(head::too_far_ahead(100, 161));
+    assert!(!head::too_far_ahead(u64::MAX, 0));
+    assert!(head::too_far_ahead(0, u64::MAX));
+}
