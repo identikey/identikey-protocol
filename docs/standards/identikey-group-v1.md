@@ -787,8 +787,9 @@ each verifier from the time that verifier verifies the re-keying entry.
 The lost key is still a key of the roster in every state before the
 re-keying, and it can still sign a second entry at one of those
 sequences. To a verifier that has verified the re-keying, its approval
-there is no longer live and it is no longer a proposer's key, and
-evidence that needs it for either is retired (§9.2).
+there is no longer live, it is no longer a proposer's key, and it no
+longer gives its member's consent, and evidence that needs it for any
+of the three is retired (§9.2).
 A verifier that has not verified the re-keying cannot know of it. To
 that verifier the lost key, with the other keys of a quorum of its time
 and the witness key or the exit key of that time, can still settle such
@@ -862,8 +863,9 @@ settles it.
   either arrival order.
 - Two settlement records for different entries at one sequence freeze
   a verifier at the predecessor when both count for it (§9.3). A record
-  counts when it is not retired evidence and the bundle's chain has the
-  verifier's stored tip (§9.2, §14.1). Between two records that count,
+  counts when it is not retired evidence and the bundle's chain reaches
+  the verifier's stored record, its tip or the entry of its head (§9.2,
+  §14.1). Between two records that count,
   the order in which a bundle lists them does not choose. Which records
   count can depend on which entry the verifier verified first (§9.2,
   §9.4).
@@ -909,8 +911,8 @@ What a dishonest witness can do:
   settle both, or settle one while the exit key settles the other. It
   cannot invent the second entry. Keys that met the rule at that
   sequence must have signed it. A verifier that has verified the
-  replacement of that witness, or of enough of those keys, ignores the
-  second entry (§9.2).
+  replacement of that witness, of enough of those keys, or of the key
+  that proposed the entry, ignores the second entry (§9.2).
 - **Hide.** It can sign a fresh head over an old entry and so conceal a
   later revocation from a verifier that has not seen the later entries.
 
@@ -976,8 +978,8 @@ three of these hold, or the rival is **retired evidence**.
    the guard, is one rule and is met once. Two rules that name the same
    role are two rules.
 
-3. *The other signatures the rival needed are still held.* Two
-   signatures by old keys are required apart from any rule.
+3. *The other signatures the rival needed are still held.* Two kinds
+   of signature are required apart from any rule.
    - The proposer's. The `actor` key (§4.4, and check 2 of §15 for an
      unreadable entry) is, in the end state, a key of the member that
      held it in the state before the rival. The proposer need hold no
@@ -986,7 +988,9 @@ three of these hold, or the rival is **retired evidence**.
      (§8.5). The consent is given again when only two kinds of
      signature are counted: one by an added key (§4.4) on that member's
      seat after the entry, and one by an old key that the entry leaves with the member and
-     that the member still holds in the end state. An unreadable entry
+     that the member still holds in the end state. The member need not
+     still hold the role. There is one consent for each member that
+     gains a role, and each is given again. An unreadable entry
      has no consent the verifier can read, and this point does not
      apply to it.
 
@@ -1123,9 +1127,10 @@ write, so expiry (§8.6) limits none of it.
 - *A finding depends on how it is shown.* A verifier with a stored tip
   takes a finding only from a bundle built on the chain of that tip. Two
   settled entries at one sequence that reach it in any other bundle show
-  it nothing, though no key has been replaced (§14.1). And whoever holds
-  a valid chain that replaces a key can show a verifier on first contact
-  that chain, and the rival that depends on the key is ignored.
+  it nothing, though no key has been replaced (§14.1). And whoever has a
+  chain of settled entries that runs past the replacement of a key can
+  show that chain to a verifier on first contact, and the rival that
+  depends on the key is ignored.
 
 **What limits the rest in v1.**
 
@@ -1257,11 +1262,11 @@ depends on which it verifies first.
   and refuses the group's log for the tip. Shown the exit entry as a
   rival on its own chain, it freezes when the exit entry passes the
   second check there: at the end of that chain the exit key is still in
-  office, enough of the owners' approvals are still live, and the
-  proposer still holds its key. That is so when the witness's entry and
+  office, enough approvals by holders of the `policy` rule's role are
+  still live, and the proposer still holds its key. That is so when the witness's entry and
   the entries after it on that chain change none of these. When that
   chain has named another exit key, or has dropped or re-keyed enough of
-  those owners, the exit entry is retired evidence. The verifier ignores
+  those members or the proposer, the exit entry is retired evidence. The verifier ignores
   it and carries on along the witness's entry (§9.2).
 
 Waiting for the earlier entry to expire does not help, because the
