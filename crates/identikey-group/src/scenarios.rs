@@ -437,7 +437,11 @@ impl Chain {
         p: Presentation,
         reason: Unreadable,
     ) -> Case {
-        let mut c = self.case(slot, name, Expect::Unreadable { seq: self.seq(), reason, state: self.state.clone() });
+        let mut c = self.case(
+            slot,
+            name,
+            Expect::Unreadable { seq: self.seq(), reason, state: self.state.clone() },
+        );
         c.entries.push(p);
         c.witness.push(self.state.policy.witness.clone());
         c

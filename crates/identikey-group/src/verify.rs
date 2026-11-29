@@ -177,8 +177,8 @@ pub fn verify(input: &Input<'_>) -> Outcome {
 
     // Step 2: the chain.
     let (links, stop) = walk(&input.xid, &bundle.entries);
-    if let Stop::Reject(r) = stop {
-        return rejected(input, stored_in, &links, r);
+    if let Stop::Reject { seq, reason } = stop {
+        return rejected(input, stored_in, &links, Rejection::new(Some(seq), reason));
     }
 
     // Step 3: rivals.
@@ -286,7 +286,9 @@ pub fn verify(input: &Input<'_>) -> Outcome {
             let r = Rejection::new(Some(seq), Reason::Unsupported);
             rejected(input, stored, &links, r)
         }
-        Stop::Reject(r) => rejected(input, stored, &links, r),
+        Stop::Reject { seq, reason } => {
+            rejected(input, stored, &links, Rejection::new(Some(seq), reason))
+        }
     }
 }
 
@@ -311,17 +313,11 @@ enum Stop {
     /// Every entry settled.
     End,
     /// The entry at `seq` is valid and approved and has no settlement record.
-    Pending {
-        seq: u64,
-        cause: SettleFault,
-        entry_hash: [u8; 32],
-    },
+    Pending { seq: u64, cause: SettleFault, entry_hash: [u8; 32] },
     /// The entry at `seq` is unreadable and established (§15).
-    Unsupported {
-        seq: u64,
-        entry_hash: [u8; 32],
-    },
-    Reject(Rejection),
+    Unsupported { seq: u64, entry_hash: [u8; 32] },
+    /// The entry at `seq` is rejected as evidence.
+    Reject { seq: u64, reason: Reason },
 }
 
 fn link_at(links: &[Link], seq: u64) -> Option<&Link> {
@@ -332,7 +328,7 @@ fn min_opt(a: Option<u64>, b: u64) -> Option<u64> { Some(a.map_or(b, |a| a.min(b
 
 fn refused(r: Refusal) -> GrantCheck { GrantCheck::Refused(r) }
 
-fn rejection(r: Rejected) -> Stop { Stop::Reject(Rejection::new(Some(r.seq), r.reason)) }
+fn rejection(r: Rejected) -> Stop { Stop::Reject { seq: r.seq, reason: r.reason } }
 
 /// §14 steps 1 to 8 for each entry, in order, and §15 for an unreadable one.
 fn walk(xid: &[u8; 32], entries: &[RawSettled]) -> (Vec<Link>, Stop) {
@@ -341,7 +337,7 @@ fn walk(xid: &[u8; 32], entries: &[RawSettled]) -> (Vec<Link>, Stop) {
         let seq = u64::try_from(i).unwrap_or(u64::MAX);
         let keys = match s.keys() {
             Ok(k) => k,
-            Err(reason) => return (links, Stop::Reject(Rejection::new(Some(seq), reason))),
+            Err(reason) => return (links, Stop::Reject { seq, reason }),
         };
         let next = match links.last() {
             None => match check_founding(xid, &s.op, &keys) {
@@ -388,7 +384,7 @@ fn unreadable(xid: &[u8; 32], prior: &State, u: &UnreadableEntry, receipt: &Rece
     if established(xid, prior, u, receipt) {
         Stop::Unsupported { seq: u.seq, entry_hash: u.entry.entry_hash }
     } else {
-        Stop::Reject(Rejection::new(Some(u.seq), Reason::UnreadableUnsettled))
+        Stop::Reject { seq: u.seq, reason: Reason::UnreadableUnsettled }
     }
 }
 

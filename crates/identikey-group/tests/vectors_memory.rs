@@ -37,7 +37,8 @@ fn a_wrong_expectation_is_caught() {
     let good = &f.cases[0];
     assert!(vectors::run_case(f.slot, good).is_ok());
     let mut bad = good.clone();
-    bad.steps[0].expect.verdict = VVerdict::Reject { seq: None, reason: Reason::HeadNonce, history: None };
+    bad.steps[0].expect.verdict =
+        VVerdict::Reject { seq: None, reason: Reason::HeadNonce, history: None };
     assert!(vectors::run_case(f.slot, &bad).is_err());
     let mut bad = good.clone();
     bad.steps[0].expect.stored = vectors::stored(None, None, Some(1));

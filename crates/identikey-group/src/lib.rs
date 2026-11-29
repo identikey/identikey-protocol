@@ -4,7 +4,7 @@
 //! an XID whose controller is a policy, and its log is a chain of
 //! `identikey-log` ops co-signed by its members.
 //!
-//! [`verify`] is the verifier of §14: one pure function from the group XID, a
+//! [`verify()`] is the verifier of §14: one pure function from the group XID, a
 //! bundle, the stored record, the time, and optionally a nonce and a grant
 //! body, to a verdict and the record to store. The modules below are its
 //! parts, and are public so a caller can check one piece on its own.

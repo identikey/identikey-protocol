@@ -110,12 +110,30 @@ pub struct VHead {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VVerdict {
-    Accept { seq: u64, entry_hash: [u8; 32], state_digest: [u8; 32], head: Option<VHead> },
-    Pending { seq: u64, cause: SettleFault, state_digest: Option<[u8; 32]>, head: Option<VHead> },
-    Conflict { seq: u64, entries: [[u8; 32]; 2], state_digest: Option<[u8; 32]> },
+    Accept {
+        seq: u64,
+        entry_hash: [u8; 32],
+        state_digest: [u8; 32],
+        head: Option<VHead>,
+    },
+    Pending {
+        seq: u64,
+        cause: SettleFault,
+        state_digest: Option<[u8; 32]>,
+        head: Option<VHead>,
+    },
+    Conflict {
+        seq: u64,
+        entries: [[u8; 32]; 2],
+        state_digest: Option<[u8; 32]>,
+    },
     /// `history` is the predecessor's state digest an unsupported verdict
     /// reports; `None` for every other rejection.
-    Reject { seq: Option<u64>, reason: Reason, history: Option<[u8; 32]> },
+    Reject {
+        seq: Option<u64>,
+        reason: Reason,
+        history: Option<[u8; 32]>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
