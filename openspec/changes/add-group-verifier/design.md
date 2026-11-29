@@ -684,3 +684,27 @@ signature by an old key that the first check required. Added keys are
 outside it, because any key can be an added key. A signature the rival
 did not need does not retire it, or whoever assembled the bundle could
 strip it anyway.
+
+### R1, fourth part (advise 2026-11-29, S1)
+
+The reader's second counterexample: the chain admits P with key K at 1
+and re-keys P at 2. A roster rival at 1 that two live owners signed long
+ago admits P with K under another role. K is not an old key at the
+rival's parent, so the first three parts do not test it, but every added
+key must sign its entry, and K's late signature completes the rival.
+
+Two ways to close it were weighed. Testing every added key against the
+end state would ignore any roster rival that adds a key the chain does
+not hold, which hides most equivocation by roster entry. The rule
+written tests only an added key that the chain has named in some state,
+as a member's key, the witness key, or the exit key: in the end state it
+must be a key of the member the rival gives it to. A key the chain never
+named is a stranger's and is let through. The price is that the second
+check no longer reads the end state alone. A verifier collects the set
+of keys the chain has named as it walks: keys only, bounded by what the
+entries can add.
+
+With the fourth part every signature the first check required is
+covered: the receipt, the approvals, the proposer's, each consent, and
+each added key's. An unreadable rival needs no signature from a key that
+is not old at its parent, so the fourth part does not apply to it.

@@ -787,9 +787,10 @@ each verifier from the time that verifier verifies the re-keying entry.
 The lost key is still a key of the roster in every state before the
 re-keying, and it can still sign a second entry at one of those
 sequences. To a verifier that has verified the re-keying, its approval
-there is no longer live, it is no longer a proposer's key, and it no
-longer gives its member's consent, and evidence that needs it for any
-of the three is retired (§9.2).
+there is no longer live, it is no longer a proposer's key, it no longer
+gives its member's consent, and it cannot be added again by an entry
+beside the chain, and evidence that needs it for any of these is
+retired (§9.2).
 A verifier that has not verified the re-keying cannot know of it. To
 that verifier the lost key, with the other keys of a quorum of its time
 and the witness key or the exit key of that time, can still settle such
@@ -952,7 +953,7 @@ stops at an unreadable entry, the last settled entry is the one before
 it. Such a rival is checked like any
 entry against the state at its parent, and then a second time against
 the **end state**: the state at the chain's last settled entry. All
-three of these hold, or the rival is **retired evidence**.
+four of these hold, or the rival is **retired evidence**.
 
 1. *The settling key is still in office.* The key that signed the
    rival's receipt is, in the end state, `policy.witness.key` for a
@@ -994,15 +995,30 @@ three of these hold, or the rival is **retired evidence**.
      has no consent the verifier can read, and this point does not
      apply to it.
 
-The three parts cover every signature by an old key that the first
-check required: the approvals each rule needed, the proposer's, and a
-consent given with an old key. So the test is whether the rival could
-stand on the old keys that are still held. A signature it did not need,
+4. *No key the rival adds is a key the chain has replaced.* Every added
+   key signs its entry (§8.5), so an added key's signature is one the
+   rival needed. The chain **names** a key in a state when the key is a
+   member's key, the witness key, or the exit key of that state. An
+   added key of the rival that the chain names in any state, from the
+   founding entry to the end state, is in the end state a key of the
+   member the rival gives it to. An added key that the chain names in
+   no state is not tested: it is a stranger's key, and its signature
+   uses nothing the group ever gave it. This part does not apply to an
+   unreadable rival, in which the verifier cannot tell which keys are
+   added and needs no signature from them (§15).
+
+The four parts cover every signature the first check required: the
+receipt, the approvals each rule needed, the proposer's, each consent,
+and the signature of each added key. So the test is whether the rival
+could stand on keys that the end state still gives to the same holders,
+with strangers' keys let through. A signature the rival did not need,
 by an old key that is no longer held, does not make it retired
-evidence. Signatures by added keys are not looked at. An added key
-signs to show that it works and that its holder agrees (§8.5). Any key
-could do that, a key that was once the group's included, so a rival
-gains nothing from what such a key used to be.
+evidence.
+
+Parts 1 to 3 read the end state alone. Part 4 also needs the set of
+keys the chain has named, which a verifier collects as it walks the
+chain. It is a set of keys and nothing else: when a key was named, and
+for whom, is not kept.
 
 Retired evidence is ignored, like a rival that fails any other check.
 It is not a settlement record beside the chain's entry, and it does not
@@ -1015,10 +1031,11 @@ parent. The entries of the chain get no second check either. A chain is
 judged entry by entry, each against the state before it, and that is
 replay (§6).
 
-The second check reads the end state and nothing between. A witness
-key or an exit key that the group replaced and later named again is in
-office in an end state that names it. A member who was dropped and
-later admitted again with the same key and role has a live approval.
+Apart from that set, the second check reads the end state and nothing
+between. A witness key or an exit key that the group replaced and later
+named again is in office in an end state that names it. A member who
+was dropped and later admitted again with the same key and role has a
+live approval.
 
 **The tip comes first.** The second check is only as good as the chain
 that gives the end state. A chain that ends before a key was replaced
@@ -1035,7 +1052,10 @@ it a finding.
 
 Together the two give this. Once a verifier has verified the entry that
 replaces a key, nothing that key signs later makes a finding for the
-verifier, moves it to another chain, or authorizes anything new. The
+verifier, moves it to another chain, or authorizes anything new. That
+holds for a signature of any kind: a receipt, an approval, a proposal,
+a consent, or the signature of an added key on an entry that others
+approved. The
 key's signatures still count on the entries of the verifier's chain,
 which it settled or approved while in office.
 
@@ -1112,7 +1132,8 @@ write, so expiry (§8.6) limits none of it.
   conflict. A verifier that first verifies a chain on which the witness
   has been replaced, and is shown the other entry afterwards, ignores
   it. So does one on whose chain the approving members were since
-  dropped or re-keyed. Two verifiers can then stand differently, one
+  dropped or re-keyed, or the proposer was, or a key the other entry
+  adds was named and then replaced. Two verifiers can then stand differently, one
   frozen and one following a chain, and v1 has no way to tell them.
 - *The rule serves whichever chain a verifier is on.* A verifier that
   was led onto another chain while it was behind reads the end state
@@ -2133,7 +2154,7 @@ core text must change before core relies on this standard.
 |---|---|
 | Explicit selectable governance | Implemented. The policy names four mechanism slots, unknown values fail closed, and the founding entry is the signed bootstrap. |
 | Exact transition authorization | Implemented. A signature covers the kind, the group XID, the sequence, the parent, the action, and the resulting state digest. Distinct principals are counted under the prior policy. |
-| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: what they sign afterwards at an earlier sequence is ignored, unless the chain later gives a key back to its member (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
+| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: an entry beside the chain that needs a signature of theirs made afterwards, at any sequence, is ignored, unless the chain later gives the key back to its member (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
 | Optional predeclared recovery | Restricted. The only predeclared path is the exit key, and it replaces the witness and nothing else. Lost authority leaves governance unavailable, as the requirement allows. |
 | Conflict and settlement semantics | Implemented by `witness-v1`. |
 | Stable collective XID | Core amendment. The XID comes from the founding entry, and v1 binds no keyspace. |
@@ -2325,6 +2346,7 @@ sequence in `intermediate`.
 | `retired-witness` | A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and no finding is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check. |
 | `retired-approvals` | Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence. |
 | `retired-proposer` | Witness unchanged, rule `2 of owner`, and a member who holds no role that a rule names. An unknown-kind rival proposed by that member and signed by two owners, where the chain later re-keys the proposer and leaves the owners as they were. Retired evidence: accept, and no finding is stored. The same where the chain leaves the proposer's key in place. Unsupported. A readable rival proposed by an owner the chain later re-keys, with two other owners' approvals live. Retired evidence. A roster rival that gives a member a role, where the member consents with an old key that the chain later removes from it. Retired evidence. The same where the member consents with a key the rival adds. Conflict. A rival that carries a signature it did not need, by an old key the chain later removes. Conflict. |
+| `retired-added-key` | Witness unchanged, rule `2 of owner`. The chain admits a member with key K at sequence 1 and re-keys that member at 2. A roster rival at 1, signed by two owners who keep their keys, that admits the same member with K under another role. Retired evidence: accept, and no finding is stored. The same where the chain leaves K with the member. Conflict. A roster rival that adds a key the chain names in no state. Conflict. A key that the chain removed from a member before the rival's parent, added back to that member by a rival, where the end state does not give it to the member. Retired evidence. A witness key the chain has replaced, added as a member's key by a rival. Retired evidence. An unknown-kind rival that carries a signature by a key the chain has replaced and that is not an old key at its parent. Not needed and not tested: unsupported. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
 
 ### 17.1 Names
