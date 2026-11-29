@@ -3,7 +3,8 @@
 
 What this is
     A second implementation of docs/standards/identikey-group-v1.md (as
-    amended 2026-11-28 and 2026-11-29, at f069aac), run against every file in
+    amended 2026-11-28 and 2026-11-29, at 9ffc89e: the three-part second
+    check of sec. 9.2, with the proposer and consent), run against every file in
     docs/standards/vectors/group-v1/. It recomputes the group XID (sec. 3),
     the core map, entry bytes, entry_hash and sign_digest (sec. 4.1, 4.2),
     the signed entry bytes and assertion digests (sec. 4.3), checks every
@@ -990,8 +991,8 @@ def affected_roles(prior, st):
 
 def second_check(r, end):
     """sec. 9.2, the second check of a rival below the end of the chain,
-    against the end state. None when both parts hold, else why the rival
-    is retired evidence."""
+    against the end state. None when all three parts hold, else why the
+    rival is retired evidence."""
     pol = end["policy"]
     if r.settled["by"] == "witness":
         in_office = cbor_encode(pol["witness"]["key"]) == r.settle_key
@@ -1009,6 +1010,25 @@ def second_check(r, end):
                 live += 1
         if live < need:
             return "rule %s: %d live approval(s), %d needed" % (name, live, need)
+    # part 3, the other signatures by old keys the rival needed. The
+    # proposer: the actor key is, in the end state, a key of the member
+    # that held it in the state before the rival (no role asked, there or
+    # here). Like part 2 it reads the end state and nothing between.
+    if r.actor_member is not None:
+        m = roster.get(r.actor_member)
+        if m is None or r.actor_key not in {cbor_encode(k) for k in m["keys"]}:
+            return "the proposer no longer holds the actor key"
+    # Consent (sec. 8.5) to a role gained in a group.roster entry. A member
+    # that signed with an added key on its seat was dropped from r.consents
+    # in analyse (signatures by added keys are not looked at again). For
+    # the rest, one of the old keys that signed, that the entry left with
+    # the member, must still be held by that member in the end state. The
+    # member is not asked to hold the gained role at the end (the text asks
+    # only that it hold the key).
+    for x, kept in r.consents:
+        m = roster.get(x)
+        if m is None or not (kept & {cbor_encode(k) for k in m["keys"]}):
+            return "member %s's consent is not given again" % x.hex()[:12]
     return None
 
 
@@ -1028,6 +1048,10 @@ class Entry:
         self.rules = []               # RuleCounts the first check applied
         self.settle_key = None        # encoded key that signed the receipt
         self.retired = None           # why the second check failed
+        self.actor_key = None         # encoded actor key (sec. 9.2 part 3)
+        self.actor_member = None      # XID holding it in the state before
+        self.consents = []            # (xid, kept old keys that signed) per
+                                      # member whose consent rests on old keys
         self.passed = []              # categories this entry passed
 
     def reject(self, step, faults):
@@ -1222,12 +1246,24 @@ def analyse(settled, pos, xid, prev):
                         gname, r["role"], len(rc[3]), rc[2])))
     f6 += lockout(st)
     before_roles = {m["xid"]: set(m["roles"]) for m in prior["roster"]} if prior else {}
+    before_keys = {m["xid"]: {cbor_encode(k) for k in m["keys"]} for m in prior["roster"]} \
+        if prior else {}
     sup = set(supplied)
     for m in st["roster"]:
         if set(m["roles"]) - before_roles.get(m["xid"], set()):
-            if not ({cbor_encode(k) for k in m["keys"]} & sup):
+            after_keys = {cbor_encode(k) for k in m["keys"]}
+            if not (after_keys & sup):
                 f6.append(("acceptance-member-unsigned",
                            "member %s gains a role, unsigned by a key it holds after" % m["xid"].hex()[:12]))
+            elif prior is not None and not (after_keys & added & sup):
+                # sec. 9.2 part 3: this consent rests on old keys the entry
+                # leaves with the member; the second check asks for one of
+                # them again in the end state.
+                e.consents.append((m["xid"], after_keys & before_keys.get(m["xid"], set()) & sup))
+    if prior is not None:
+        # sec. 9.2 part 3, the proposer: the member that holds actor before
+        e.actor_key = cbor_encode(core["actor"])
+        e.actor_member = old.get(e.actor_key)
     if added - sup:
         f6.append(("acceptance-key-unsigned", "%d added key(s) unsigned" % len(added - sup)))
     if f6:
@@ -1294,6 +1330,10 @@ def analyse_unreadable(e, settled, xid, prev):
     if f:
         return e.reject(2.2, f)
     e.passed.append("signatures")
+    # sec. 9.2 part 3: the proposer is checked again for an unreadable
+    # rival (check 2 of sec. 15); it has no consent the verifier can read.
+    e.actor_key = cbor_encode(pe.core["actor"])
+    e.actor_member = old.get(e.actor_key)
     # check 3: the signatures by old keys meet the policy rule before the
     # entry (supplied keys that are not old are not counted).
     rc = count_rule("policy", prior["policy"]["rules"]["policy"], prior, supplied)
