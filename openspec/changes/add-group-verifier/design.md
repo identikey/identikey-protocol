@@ -430,3 +430,160 @@ with the state and entry hash of an accepted verdict; no second entry
 point was added.
 
 No disagreement between this file and the standard was found in stage 2.
+
+## Rulings, 2026-11-28
+
+Stage 1 and stage 2 are built. Three independent passes followed: a
+second implementation of the bytes in Python
+(`reviews/2026-11-28-independent-check.md`, no mismatch in 237 cases), a
+code review (`reviews/2026-11-28-code-review.md`), and, in
+identikey-core, the architecture review of the governance alignment,
+which confirmed one finding about this standard. These are the
+conductor's rulings. Each is the author's proposal until the standard's
+reader accepts the amended text and the user confirms the ones marked
+**user**.
+
+"Standard" means `docs/standards/identikey-group-v1.md`. "Crate" means
+`crates/identikey-group`. "Vectors" means the files and their generator.
+
+### A. Amend the standard, then the crate and the vectors
+
+A1. **Replaced keys keep power over the sequences where they were
+valid.** (Review F1, core review (e).) A receipt is checked under the
+witness of the policy before the entry, and a rule under the roster
+before the entry, at any later time. So the holders of a past quorum's
+keys, together with the witness key of that time, can later make a
+second settled entry at an old sequence (freeze), an established
+unreadable entry there (unsupported), or an alternate chain with a
+fresh head for a verifier on first contact. An old exit key can do the
+first for a witness-only replacement. None needs a current member or
+the current witness. An honest witness, in office or retired, never
+signs a second receipt at a sequence, and a past quorum's keys alone
+settle nothing. Standard: say this in §9.2 (retitled to cover replaced
+keys, not one power), correct §9.1 ("the owners must have signed it"
+means the owners at that sequence, at any time) and §8.7 ("the lost key
+takes no part" holds forward only), and add advice that a replaced
+witness and a member who rotates a key destroy the old key. No change
+to what a verifier does. **user**: this widens what "trusted witness"
+means in v1. The alternative is a rule that a verifier ignores a rival
+below its stored tip, which trades the stop-on-evidence rule for
+liveness. Not recommended for v1. The anchor is the fix.
+
+A2. **The stored record gains the tip.** (Review F2, gap 23.) §10 says
+a new action needs a head over the last entry of the longest valid
+chain the verifier holds, and §9.2 says a verifier given both chains
+uses the longer. The record of §14 cannot carry that: a verifier that
+verified a revocation at 2 and stored a head over 1 later accepts the
+shorter log with that head, and the revoked grant is live. Standard:
+the stored record has a fourth item, the highest settled entry the
+verifier has verified (sequence and entry hash). A log that does not
+contain that entry at that sequence is refused, as a log that does not
+extend the stored head is. The tip is stored on accept and on pending
+(for the settled prefix). Crate: `Stored` gains it; the encoding gains
+a key. Vectors change. **user**.
+
+A3. **Limits that bound a verifier's work.** (Review F3, gap 19.)
+Standard §5.4: a member holds at most 16 roles; a state holds at most
+1,024 standing grants; a body and a grant body nest at most 16 deep.
+Over a limit is rejected, as today. §13: a bundle has no size limit in
+this standard, a verifier may cap what it reads, and a refusal for size
+is about the evidence: no verdict on the group and nothing stored. A
+long log needs a starting point other than the founding entry, which
+§5.1 already says v1 does not define. Crate: `Input` takes a maximum
+bundle size; do not keep a state per entry; in the unreadable path do
+the cheap checks (actor is an old key, one key per signature) before
+any signature verification. **user** for the two new constants.
+
+A4. **Rivals.** (Review F4 and F5, gaps 17 and 18.) Standard §13:
+- A rival whose parent is the last entry of the chain is not a
+  competitor. If it verifies and is settled, it is evidence of a longer
+  chain: the verifier stores it as the tip (A2), and the bundle's own
+  chain is not current. If it is an established unreadable entry, the
+  verifier reports unsupported and stores it (§15 already says the
+  entry may arrive in `rival`).
+- Two verified settled rivals for different entries at one sequence are
+  two settlement records there, whether or not the chain's own entry at
+  that sequence is settled. Conflict, stored.
+- A chain entry that is pending where a rival is settled: the bundle is
+  rejected (`sibling-settled`). The verifier does not switch branches.
+
+A5. **What makes a policy unreadable.** (Gap 2, review F6.) Standard
+§15: in a `group.policy` body, the verifier finds `policy`, and in it
+`mech` and `visibility`. If `mech` is present and its encoding is not
+the bytes of the v1 map, or `visibility` is present and is not
+`"public"`, the entry is unreadable. If either is absent, or `policy`
+is absent or not a map, the entry is malformed. `visibility` is read
+even when `mech` is absent. A later version keeps both present in the
+entry that adopts it. Crate: fix the three cases in review F6. The
+nesting bound of A3 applies to every body, an unreadable one included,
+and the standard says so: a later version keeps its adoption entry
+within it.
+
+A6. **Consent by a key the entry removes.** (Gap 5.) Standard §8.5: a
+member who gains a role signs with a key the member holds after the
+entry. A key the same entry removes still approves as an old key
+(§5.4) and is not that member's consent. Crate and a vector follow.
+
+A7. **Pending and grants.** (Gap 24.) Standard §11 and §14: a grant is
+checked only when the verdict is accept. Under pending, conflict, or
+reject no grant is live. Add a vector.
+
+A8. **One sentence each.** Gap 1 (a verifier reports one failing rule;
+vectors name a reason only for a single-fault case), gap 3 (the
+signature limits of §5.4 do not apply to an unreadable entry; the byte
+limit does), gap 4 (the body of every entry is canonical dCBOR), gap 11
+(accept means the log verifies; it authorizes a new action only with a
+current head), gap 13 (a bundle whose head fails a check is rejected),
+gap 15 (a founding entry without a settlement record is pending with no
+state), gap 28 (a receipt time is never compared with the verifier's
+clock), and from the independent check: an entry with no signature is
+not a signed entry and is rejected (§4.3); the sequence of an
+unreadable entry is its parent's plus one (already in §15, say it where
+the receipt transcript is used).
+
+A9. **Reason names are part of conformance.** (Independent check, gap
+2 of its list.) The vectors name a reason, a pending cause, and a grant
+refusal by a stable string, and the standard does not list them.
+Standard: a table in §17 (or an appendix) of every name, the rule it
+reports, and its section. An exit receipt on an entry where it is not
+admissible is `exit-not-admissible`, the founding entry included.
+
+A10. **Stale text.** The standard's header still says the fixtures are
+not filled and no verifier exists. Fix it.
+
+### B. Crate and vectors only
+
+B1. API (review F7): `#[must_use]` on `verify` and `Outcome`; `Stored`
+carries the XID and a record for another XID is an error, not first
+contact; a `Pending` head is never `current`; one method on `Outcome`
+that answers "may a new action proceed" so a caller does not read
+`Accept` as that; docs on `replay` and `check_entry` say their result
+is approved, not settled.
+
+B2. Vector cases the review found missing: `group-mismatch`,
+`seq-mismatch`, `actor-not-member`, `signature-key-count`,
+`limit-members`, `founding-unreadable`, `bundle-encoding` with no
+stored record, `log-rejected`; a pending case with a head and with a
+grant (gaps 14, 24, 26); a stored record holding both a conflict and an
+unsupported finding (gap 20); a lower conflict replacing a stored one
+(gap 21); the shape rules `reducer-rejections` lacks (`keep` unsorted
+and duplicate, `drop` duplicate, `roles` duplicate, a founding roster
+unsorted, a member `xid` of the wrong length); a founding entry with an
+unknown `visibility`; two signing orders as a case, not a note; the
+`freeze-stored` note cites the wrong gap.
+
+B3. Three cases carry two faults (independent check): the entry over
+65,536 bytes also has a malformed body; "an assertion repeated"
+supplies three keys for four signatures; "assertions out of order"
+lists its keys in digest order. Make each a single-fault case.
+
+B4. The checker (`docs/standards/vectors/check_group_v1.py`) is updated
+for the new record format and cases by its own author, still without
+reading the crate.
+
+### C. Not this change
+
+- `docs/standards/dcbor-determinism.md` §6 says to reject any tag other
+  than 200, 201 and 1, and this standard uses 40000 and 40020. Its
+  worked example has wrong hex. A direct fix, filed separately.
+- A rule that lets a verifier ignore old rivals, and the anchor. See A1.

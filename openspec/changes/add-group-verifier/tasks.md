@@ -8,6 +8,10 @@
 - [x] Update the standard: §17 (slots filled, file format, path) and §18 (verifier crate removed from the list). Add the crate to the README's crate list if there is one.
 - [ ] Independent review of the crate against the standard, by a reader who did not write it. Findings fixed or recorded.
 - [ ] Every gap found in the standard is listed in `design.md` under "Gaps found". A gap that changes what the standard requires is amended as its own commit and gets a fresh advise by `astra-arch-review` before this change folds.
+- [ ] Amend the standard for rulings A1 to A10 in `design.md`. The author's proposal. The gaps box above closes with this.
+- [ ] Fresh advise after preparation
+- [ ] Bring the crate, the vectors, and the checker into line with the amended standard: rulings A2 to A9 and B1 to B4.
+- [ ] ASK: the user confirms A1 (what replaced keys can still do, stated and not mitigated in v1), A2 (the stored record gains the tip), and A3 (16 roles per member, 1,024 standing grants, nesting 16).
 
 Out of scope, not owed here:
 
