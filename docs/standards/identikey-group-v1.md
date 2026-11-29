@@ -1168,6 +1168,11 @@ head = Ed25519(
   accepted for this call and is not stored. Under any other verdict the
   stored head is left as it was.
 - A verifier refuses a log that does not extend the stored head.
+  The tip, below, is checked first. A record the verifier made itself
+  has its tip at or past its head on the same chain, so a log that does
+  not extend the stored head also lacks the stored tip and is refused
+  for the tip. The head rule decides only for a record that holds a
+  head and no tip.
 - A verifier also keeps the **tip** per XID: the sequence and entry
   hash of the last settled entry of the longest chain it has verified
   for the group. When the verdict is accept, the tip is the last entry
@@ -1499,9 +1504,13 @@ An entry that fails any of 1 to 7 is rejected, and a receipt on it
 counts for nothing. An entry that passes them and has no settlement
 record is pending.
 
-A verifier reports one failing rule. For an entry that breaks more than
-one, this standard does not fix which is reported. The names are in
-§17.1, and a vector names a reason only for a case with a single fault.
+A verifier takes the steps in order and reports the first that fails.
+An oversized entry with a malformed body is reported as oversized,
+because size is step 1 and the body's shape is step 3. Inside one step
+the order is not fixed: for an entry that breaks two rules of the same
+step, this standard does not say which is reported. The names are in
+§17.1, and a vector names a reason only for a case whose first failing
+step breaks one rule.
 
 An unreadable entry does not go through steps 2 to 8. After step 1 it
 gets the four checks of §15 and no others.
@@ -1746,7 +1755,8 @@ verifier of §14:
 
 - `input`: `xid`; `bundle`, a `LogBundle` (§13); `stored`, the stored
   record or null; `now`; `nonce`, or null when none was sent; `grant`, a
-  grant body or null.
+  grant body or null; `cap`, the size limit the verifier was given for
+  the bundle, in bytes, or null when none (§13).
 - `expect`: `verdict` is `accept`, `pending`, `conflict`, or `reject`.
   Accept has `seq` and `entry_hash` of the last entry, `state_digest`, and
   `head`. Pending has the `seq` of the entry without a settlement record,
@@ -1766,9 +1776,10 @@ The stored record is the dCBOR map `{"v": 1, ? "head": {"seq": uint,
 uint}`, with `entries` ascending. `tip.entry` is the entry hash of the tip
 (§10), 32 bytes. In a case of several steps, the record one step stores is
 the next step's `stored`. Reasons, causes, and grant refusals are named by
-the strings of §17.1. A verifier reports one failing rule, and this
-standard does not fix which when there are several (§14), so each case
-carries one fault. A slot about replay alone, such as `replay-no-clock`, is
+the strings of §17.1. A verifier reports the first step that fails, and
+this standard does not fix which rule is reported when one step breaks
+several (§14), so in each case the first failing step breaks one rule.
+A slot about replay alone, such as `replay-no-clock`, is
 published as `verify` calls over one bundle, with the state digest at each
 sequence in `intermediate`.
 
@@ -1820,7 +1831,7 @@ sequence in `intermediate`.
 | `exit-conflict` | An exit races a settled ordinary entry. Two exits. Conflict. |
 | `witness-is-member-key` | A policy whose witness key is a member key. Rejected. |
 | `head` | Transcript bytes and a valid head. |
-| `head-rollback` | A stored head at 9, a log ending at 7. Refused. |
+| `head-rollback` | A stored head at 9 and a stored tip at 9, a log ending at 7. Refused for the tip. A stored record with a head at 9 and no tip, a log ending at 7. Refused for the head. |
 | `head-future` | A head one hour ahead. Rejected. One 60 seconds ahead has age zero. |
 | `head-nonce` | A different nonce. Refused. A non-zero nonce to a verifier that sent none is not interpreted. |
 | `head-behind-chain` | Entries 0 to 9, a revocation at 8, the same witness, a fresh head over 7. Nothing authorized. |
@@ -1862,9 +1873,10 @@ that claims conformance gives the named result for each case. How an
 implementation spells its own error type is its own business. A name is
 not changed once a vector uses it.
 
-A verifier reports one failing rule. For evidence that breaks more than
-one rule this standard does not fix which name is reported, and a
-vector names one only for a case with a single fault (§14).
+A verifier reports one failing rule: the first step of §14 that fails.
+For evidence that breaks more than one rule of the same step this
+standard does not fix which name is reported, and a vector names one
+only for a case whose first failing step breaks one rule (§14).
 
 **Rejections.** The `reason` of a reject verdict.
 
@@ -1950,7 +1962,7 @@ vector names one only for a case with a single fault (§14).
 | `bundle-encoding` | The bundle is not one canonical dCBOR item, or nests more than 16 deep. | §2, §13 |
 | `bundle-shape` | The bundle, a `Settled`, or the head is not the shape given: a closed map with its required keys, types, and lengths, `v` 1, `by` `witness` or `exit`, no empty array. | §13 |
 | `sibling-settled` | The chain's entry at a sequence is pending and a settled rival is there. | §9, §13 |
-| `head-rollback` | The log does not extend the stored head. | §10 |
+| `head-rollback` | The log does not extend the stored head, and the stored record holds no tip. | §10 |
 | `tip-rollback` | The bundle does not have the stored tip entry at the tip's sequence. | §10 |
 | `head-past-chain` | The head's sequence is past the last settled entry of the chain. | §10 |
 | `head-entry-mismatch` | The head's entry hash is not the entry at its sequence. | §10 |
