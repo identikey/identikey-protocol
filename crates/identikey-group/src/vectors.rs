@@ -672,7 +672,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("exit-receipt", "A witness-only replacement settled by the exit key. Accepted, and later heads are by the new witness."),
     ("exit-not-admissible", "An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending."),
     ("exit-is-witness", "A policy whose exit key is its witness key. Rejected."),
-    ("exit-conflict", "The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and no finding is stored. Two exits at one sequence. Conflict."),
+    ("exit-conflict", "The chain's entry at a sequence is an ordinary entry settled by the witness, which leaves the exit key and the roster as they were, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same where a later entry of that chain names another exit key. The exit entry is retired evidence: accept, and no finding is stored. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and no finding is stored. Two exits at one sequence. Conflict."),
     ("witness-is-member-key", "A policy whose witness key is a member key. Rejected."),
     ("head", "Transcript bytes and a valid head."),
     ("head-rollback", "A stored head at 9 and a stored tip at 9, a log ending at 7. Refused for the tip. A stored record with a head at 9 and no tip, a log ending at 7. Refused for the head."),
@@ -713,6 +713,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("finding-needs-tip", "A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry, signed by keys in office at 3. No finding: refused for the tip, and nothing is stored. The same log with an established unreadable rival at 2. Refused for the tip. A log whose entries 0 to 3 are settled and whose entry at 4 is unreadable and passes the four checks. Refused for the tip. The log to 5 with the settled rival at 2. Conflict at 2, stored. That bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A record with a head at 5 and no tip, and the log ending at 3 with the settled rival at 2. Refused for the head, and nothing is stored. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored."),
     ("retired-witness", "A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and no finding is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check."),
     ("retired-approvals", "Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence."),
+    ("retired-proposer", "Witness unchanged, rule `2 of owner`, and a member who holds no role that a rule names. An unknown-kind rival proposed by that member and signed by two owners, where the chain later re-keys the proposer and leaves the owners as they were. Retired evidence: accept, and no finding is stored. The same where the chain leaves the proposer's key in place. Unsupported. A readable rival proposed by an owner the chain later re-keys, with two other owners' approvals live. Retired evidence. A roster rival that gives a member a role, where the member consents with an old key that the chain later removes from it. Retired evidence. The same where the member consents with a key the rival adds. Conflict. A rival that carries a signature it did not need, by an old key the chain later removes. Conflict."),
     ("replay-no-clock", "One bundle replayed at two times. Same state digests."),
 ];
 
@@ -804,6 +805,7 @@ pub fn slot_cases(slot: &str) -> Vec<VCase> {
         "finding-needs-tip" => finding_needs_tip(),
         "retired-witness" => retired_witness(),
         "retired-approvals" => retired_approvals(),
+        "retired-proposer" => retired_proposer(),
         other => panic!("no slot {other}"),
     }
 }
@@ -1547,10 +1549,16 @@ fn exit_is_witness() -> Vec<VCase> {
 
 fn exit_conflict() -> Vec<VCase> {
     let g = three_owners(2);
-    let (d, _) = g.delegate(grant(1), A, &[A, B]);
+    let (d, ds) = g.delegate(grant(1), A, &[A, B]);
     let (w, ws) = replacement(&g, WITNESS2);
     let gw = g.clone().then((w.clone(), ws));
     let (w2, _) = replacement(&g, WITNESS3);
+    // The ordinary entry at 1, then a policy entry at 2 that names another
+    // exit key.
+    let gd = g.clone().then((d.clone(), ds));
+    let mut p2 = gd.state.policy.clone();
+    p2.exit = Some(key(EXIT2));
+    let gx = gd.clone().then(gd.set_policy(&p2, Some(gd.state.grants.clone()), A, &[A, B]));
     let xd = settle_entry(&g.xid, &d, 1, Rcpt::witness(WITNESS, 1));
     let xw = settle_entry(&g.xid, &w, 1, Rcpt::exit(EXIT, 1));
     let xw2 = settle_entry(&g.xid, &w2, 1, Rcpt::exit(EXIT, 1));
@@ -1567,7 +1575,14 @@ fn exit_conflict() -> Vec<VCase> {
             "an exit races a settled ordinary entry",
             VInput::new(g.xid, chain(&xd, &xw)),
             ex(conflict(&g, hd, hw), stored(None, None, Some((1, hd, hw)), None)),
-        ),
+        )
+        .note("The chain ends at the delegate at 1, which leaves the exit key and the roster as they were. In the end state X is the exit key, A and B are owners with the keys that signed, and A, the proposer, still holds its key: the exit entry passes the second check (§9.2, §9.4). Conflict at 1."),
+        VCase::one(
+            "the race where a later entry of the chain names another exit key",
+            VInput::new(g.xid, bundle_of(settled(&gx), vec![xw.clone()], None)),
+            acc(&gx, None),
+        )
+        .note("The policy entry at 2 names another exit key. X is not in office in the end state at 2, so the exit entry at 1 is retired evidence (§9.2, §9.4). Accept, and no finding is stored; the record holds the accepted chain's tip."),
         VCase::one(
             "the same race delivered the other way",
             VInput::new(g.xid, chain(&xw, &xd)),
@@ -3499,6 +3514,104 @@ fn retired_approvals() -> Vec<VCase> {
             None,
         )
         .note("The rival at 1 adds D as an owner. It met the roster rule 1 of admin with X, and under the role and key guard the policy and delegate rules 2 of owner with A and B. X's approval is still live; B has since been re-keyed, so the guard rules are not met again: retired evidence (§8.3, §9.2)."),
+    ]
+}
+
+/// A second and a third key seed for member M.
+const M2: u8 = 112;
+const M3: u8 = 113;
+
+fn retired_proposer() -> Vec<VCase> {
+    let w1 = Rcpt::witness(WITNESS, 1);
+    // Owners A, B, C under `2 of owner`, and M, who holds `member`, which no
+    // rule names, with two keys.
+    let roster = [
+        member(A, &[OWNER]),
+        member(B, &[OWNER]),
+        member(C, &[OWNER]),
+        member_with(M, &[M, M2], &[MEMBER]),
+    ];
+    let g0 = Chain::found_all(&roster, &owners_policy(2), A);
+    let g1 = g0.clone().then(g0.delegate(grant(1), A, &[A, B]));
+    let h1 = g1.last;
+    // M re-keyed at 2: both its keys replaced by M3.
+    let m_rekeyed = g1.clone().then(g1.roster(
+        Some(vec![member_with(M, &[M3], &[MEMBER])]),
+        None,
+        A,
+        &[A, B, M3],
+    ));
+    // A delegate at 2, which leaves every key in place.
+    let m_kept = g1.clone().then(g1.delegate(grant(2), A, &[A, B]));
+    // A re-keyed at 2, by B and C.
+    let a_rekeyed = g1.clone().then(g1.roster(
+        Some(vec![member_with(A, &[A2], &[OWNER])]),
+        None,
+        B,
+        &[B, C, A2],
+    ));
+    // M's key M removed from it at 2; M keeps M2.
+    let m_trimmed =
+        g1.clone().then(g1.roster(Some(vec![member_with(M, &[M2], &[MEMBER])]), None, A, &[A, B]));
+    let xunk = settle_entry(&g0.xid, &unknown_kind_by(&g0, M, &[A, B, M]), 1, w1);
+    let hunk = |c: &Chain| {
+        let st = stored(None, tip(c), None, Some(1));
+        VCase::steps(
+            "an unknown-kind rival proposed by the member, where the chain leaves its key in place",
+            vec![
+                (VInput::new(c.xid, bundle(c, None)), acc(c, None)),
+                (
+                    VInput::new(c.xid, bundle_of(settled(c), vec![xunk.clone()], None)),
+                    ex(unsupported(&g0), st),
+                ),
+            ],
+        )
+    };
+    let (by_a, _) = rival_at_1(&g0, A, &[A, B, C], w1);
+    // M made an owner at 1, signed for M by its old key M, which it keeps.
+    let (owner_old, _) =
+        g0.roster(Some(vec![member_with(M, &[M, M2], &[MEMBER, OWNER])]), None, A, &[A, B, M]);
+    let xowner_old = settle_entry(&g0.xid, &owner_old, 1, w1);
+    // M made an owner at 1 and given key M3, signed for M by M3 alone.
+    let (owner_new, _) =
+        g0.roster(Some(vec![member_with(M, &[M, M2, M3], &[MEMBER, OWNER])]), None, A, &[A, B, M3]);
+    let howner_new = owner_new.content.entry_hash();
+    let xowner_new = settle_entry(&g0.xid, &owner_new, 1, w1);
+    // A delegate at 1 that M signs too, though M holds no role a rule names.
+    let (extra, hextra) = rival_at_1(&g0, A, &[A, B, M], w1);
+    vec![
+        beside(
+            "an unknown-kind rival proposed by the member, where the chain later re-keys it",
+            &m_rekeyed,
+            xunk.clone(),
+            None,
+        )
+        .note("M proposed the rival and A and B approved it under the policy rule. At 2 the owners are as they were, so the approvals are live, but M no longer holds the key that proposed: retired evidence, for the proposer (§9.2, §15). Accept, and the record is unchanged."),
+        hunk(&m_kept)
+            .note("M still holds the key that proposed, the approvals are live, and W is still the witness: the rival is established. Unsupported at 1, stored (§9.2, §15)."),
+        beside("a readable rival proposed by an owner the chain later re-keys", &a_rekeyed, by_a, None)
+            .note("A proposed the delegate at 1 and A, B, and C approved it. B's and C's approvals are live at 2 and meet 2 of owner, but A no longer holds the key that proposed: retired evidence, for the proposer (§9.2)."),
+        beside(
+            "a roster rival where the member consents with an old key the chain later removes from it",
+            &m_trimmed,
+            xowner_old,
+            None,
+        )
+        .note("The rival at 1 makes M an owner. M consented with M, an old key the rival leaves with it. At 2 M no longer holds M, so the consent is not given again, though the approvals and the proposer are: retired evidence (§8.5, §9.2)."),
+        beside(
+            "a roster rival where the member consents with a key the rival adds",
+            &m_trimmed,
+            xowner_new,
+            Some((&g0, h1, howner_new)),
+        )
+        .note("M consented with M3, which the rival adds. A signature by an added key is not looked at again, and A's and B's approvals and A as proposer still hold at 2. Conflict at 1 (§9.2)."),
+        beside(
+            "a rival with a signature it did not need, by an old key the chain later removes",
+            &m_trimmed,
+            extra,
+            Some((&g0, h1, hextra)),
+        )
+        .note("M signed the delegate at 1 with M, but holds no role a rule names, so its signature counted toward no rule and was not its consent to anything. At 2 M no longer holds M, and that does not retire the rival. Conflict at 1 (§9.2)."),
     ]
 }
 

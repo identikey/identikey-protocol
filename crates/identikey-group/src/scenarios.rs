@@ -1841,10 +1841,14 @@ pub fn three_entries() -> Chain {
 }
 
 /// An entry of a kind v1 does not implement, after the last entry.
-pub fn unknown_kind(g: &Chain, seeds: &[u8]) -> SignedEntry {
+pub fn unknown_kind(g: &Chain, seeds: &[u8]) -> SignedEntry { unknown_kind_by(g, A, seeds) }
+
+/// An entry of an unknown kind after the last entry of `g`, proposed by
+/// `actor` and signed by `seeds`.
+pub fn unknown_kind_by(g: &Chain, actor: u8, seeds: &[u8]) -> SignedEntry {
     let mut body = Map::new();
     body.insert("anything", "at all");
-    sign(g.content("group.release", CBOR::from(body).to_cbor_data(), A), seeds)
+    sign(g.content("group.release", CBOR::from(body).to_cbor_data(), actor), seeds)
 }
 
 /// `unreadable-established`, stage-1 part: an unknown kind at sequence 3

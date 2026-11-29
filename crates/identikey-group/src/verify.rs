@@ -40,8 +40,9 @@
 //! The verifier keeps one state at a time, plus a small summary per entry
 //! (its entry hash and the witness key in force after it), the states at the
 //! few sequences a verdict reports, and for each rival that passed its first
-//! check what the second check needs (§9.2): the key that settled it and,
-//! per rule, the approvals that counted.
+//! check what the second check needs (§9.2): the key that settled it, per
+//! rule the approvals that counted, the proposer, and for a readable roster
+//! rival each member's consent to a role it gains.
 
 use std::collections::BTreeMap;
 
@@ -449,6 +450,51 @@ struct Evidence {
     settled_by: Key,
     /// Every rule the rival had to meet at its parent.
     rules: Vec<Recheck>,
+    /// The proposer: the member that held the `actor` key before the rival,
+    /// and that key (§4.4, §15 check 2).
+    proposer: ([u8; 32], Key),
+    /// For a readable `group.roster` rival, each member that gains a role
+    /// (§8.5). Empty for any other rival.
+    consents: Vec<Consent>,
+}
+
+/// A member's consent to a role it gains in a roster rival, as the third
+/// part of the second check (§9.2) counts it again.
+struct Consent {
+    xid: [u8; 32],
+    /// A key the entry adds signed for the member. Such a signature is never
+    /// looked at again.
+    by_added: bool,
+    /// The old keys that signed and that the entry leaves with the member.
+    /// Each counts when the member still holds it in the end state.
+    by_old: Vec<Key>,
+}
+
+impl Consent {
+    /// The consents of the members that gain a role from `prior` to `after`,
+    /// signed by `keys`. A key the entry removes from the member is not its
+    /// consent (§8.5), and is not recorded.
+    fn of(prior: &State, after: &State, keys: &[Key]) -> Vec<Consent> {
+        let mut out = Vec::new();
+        for m in &after.roster {
+            let before = prior.member(&m.xid);
+            if !m.roles.iter().any(|r| !before.is_some_and(|b| b.holds(r))) {
+                continue;
+            }
+            let signed = || keys.iter().filter(|k| m.keys.contains(k));
+            let by_added = signed().any(|k| prior.member_of(k).is_none());
+            let by_old = signed().filter(|k| prior.member_of(k).is_some()).cloned().collect();
+            out.push(Consent { xid: m.xid, by_added, by_old });
+        }
+        out
+    }
+
+    /// Given again in `end`: by a key the entry added, or by an old key it
+    /// left with the member that the member still holds.
+    fn holds_at(&self, end: &State) -> bool {
+        self.by_added
+            || end.member(&self.xid).is_some_and(|m| self.by_old.iter().any(|k| m.keys.contains(k)))
+    }
 }
 
 /// One rule a rival met, as the second check counts it again.
@@ -493,14 +539,20 @@ impl Recheck {
 
 impl Evidence {
     /// The second check (§9.2): the settling key is in office in the end
-    /// state, and every rule is met again by live approvals. `false` is
-    /// retired evidence.
+    /// state, every rule is met again by live approvals, the proposer's
+    /// member still holds the `actor` key, and each consent to a gained role
+    /// is given again. `false` is retired evidence.
     fn holds_at(&self, end: &State) -> bool {
         let in_office = match self.by {
             By::Witness => end.policy.witness == self.settled_by,
             By::Exit => end.policy.exit.as_ref() == Some(&self.settled_by),
         };
-        in_office && self.rules.iter().all(|r| r.live(end))
+        let (who, actor) = &self.proposer;
+        let proposer = end.member(who).is_some_and(|m| m.keys.contains(actor));
+        in_office
+            && self.rules.iter().all(|r| r.live(end))
+            && proposer
+            && self.consents.iter().all(|c| c.holds_at(end))
     }
 }
 
@@ -791,7 +843,9 @@ fn rivals_at(
                 }
             }
             Ok(Checked::Unreadable(u)) => {
-                if established(xid, &prior.state, &u, &r.receipt) {
+                if established(xid, &prior.state, &u, &r.receipt)
+                    && let Some(proposer) = proposer_of(&prior.state, &u.entry)
+                {
                     let policy =
                         Recheck::new(&prior.state, &prior.state.policy.rules.policy, &keys);
                     set.unreadable.push(Evidence {
@@ -799,6 +853,8 @@ fn rivals_at(
                         by: By::Witness,
                         settled_by: prior.state.policy.witness.clone(),
                         rules: vec![policy],
+                        proposer,
+                        consents: Vec::new(),
                     });
                 }
             }
@@ -811,9 +867,10 @@ fn rivals_at(
 }
 
 /// The second-check record of a settled readable rival: the key its receipt
-/// verified under, the rule for its kind, and for a roster entry each rule
-/// the role and key guard added (§8.3, §9.2). `None` only if the key or the
-/// rule is missing, which a rival that settled cannot be.
+/// verified under, the rule for its kind, for a roster entry each rule the
+/// role and key guard added (§8.3) and each consent to a gained role (§8.5),
+/// and the proposer (§9.2). `None` only if the key, the rule, or the
+/// proposer's member is missing, which a rival that settled cannot be.
 fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<Evidence> {
     let rules = &prior.policy.rules;
     let settled_by = match by {
@@ -828,6 +885,7 @@ fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<
         Kind::Found => return None,
     };
     let mut checks = vec![Recheck::new(prior, kind_rule, keys)];
+    let mut consents = Vec::new();
     if a.kind == Kind::Roster {
         let affected = quorum::affected_roles(prior, &a.state);
         for (_, rule) in rules.iter() {
@@ -835,8 +893,23 @@ fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<
                 checks.push(Recheck::new(prior, rule, keys));
             }
         }
+        consents = Consent::of(prior, &a.state, keys);
     }
-    Some(Evidence { entry_hash: a.entry.entry_hash, by, settled_by, rules: checks })
+    let proposer = proposer_of(prior, &a.entry)?;
+    Some(Evidence {
+        entry_hash: a.entry.entry_hash,
+        by,
+        settled_by,
+        rules: checks,
+        proposer,
+        consents,
+    })
+}
+
+/// The member that holds an entry's `actor` key in `prior`, and that key.
+fn proposer_of(prior: &State, entry: &Entry) -> Option<([u8; 32], Key)> {
+    let actor = Key::Ed25519(entry.actor);
+    prior.member_of(&actor).map(|m| (m.xid, actor.clone()))
 }
 
 /// §15 check 4: a receipt by the witness of the policy before the entry, over
