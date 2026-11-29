@@ -19,7 +19,7 @@
 - [x] Bring the crate, the vectors, and the checker into line with Q1 and Q2. Done 2026-11-29: crate and vectors at `585ec42` (86 files, 357 cases, 437 steps); checker at `521653d`, from the text alone, passes every step. The checker's wording points are in the standard at the commit after it.
 - [x] Advise on Q1 and Q2 at `9259729` by `astra-arch-review`: send-back, one required change (`reviews/2026-11-29-advise-astra-2.md`). Q2 resolved in all three places. Q1 resolved for the proposer and for consent with an old key. The first review's rulings (c), (f) and (g) stand.
 - [x] S1 (advise 2026-11-29, protocol/security contract gap): a key the chain added and then replaced could still sign, as an added key, a rival that others had approved, and complete it. Written in as the fourth part of the second check (no key the rival adds is a key the chain has named and no longer gives to that member), §9.2, with slot `retired-added-key`.
-- [ ] Bring the crate, the vectors, and the checker into line with S1.
+- [x] Bring the crate, the vectors, and the checker into line with S1. Done 2026-11-29: crate and vectors at `6b3a701` (87 files, 363 cases, 449 steps); checker at `442435b`, from the text alone, passes every step, and its author could find no signature the first check requires of a rival that the second check does not cover. Its wording points are in the standard at the commit after it.
 - [ ] Fresh advise after preparation, on the standard with S1 written in.
 - [ ] ASK: the user confirms A2 (the stored record gains the tip). Decided already: A1 is replaced by R1, the roles limit is 64 per member (R2), and 1,024 standing grants stands (`steer.md`). Nesting 16 has had no objection.
 

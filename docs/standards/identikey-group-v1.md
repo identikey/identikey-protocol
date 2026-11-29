@@ -995,13 +995,16 @@ four of these hold, or the rival is **retired evidence**.
      has no consent the verifier can read, and this point does not
      apply to it.
 
-4. *No key the rival adds is a key the chain has replaced.* Every added
+4. *Every key the rival adds that the chain has named is still held by
+   the member the rival gives it to.* Every added
    key signs its entry (§8.5), so an added key's signature is one the
    rival needed. The chain **names** a key in a state when the key is a
    member's key, the witness key, or the exit key of that state. An
    added key of the rival that the chain names in any state, from the
    founding entry to the end state, is in the end state a key of the
-   member the rival gives it to. An added key that the chain names in
+   member the rival gives it to. That is asked whether or not the chain
+   ever replaced the key: a key the chain names for one holder is not
+   let through as another's. An added key that the chain names in
    no state is not tested: it is a stranger's key, and its signature
    uses nothing the group ever gave it. This part does not apply to an
    unreadable rival, in which the verifier cannot tell which keys are
@@ -1015,10 +1018,11 @@ with strangers' keys let through. A signature the rival did not need,
 by an old key that is no longer held, does not make it retired
 evidence.
 
-Parts 1 to 3 read the end state alone. Part 4 also needs the set of
-keys the chain has named, which a verifier collects as it walks the
-chain. It is a set of keys and nothing else: when a key was named, and
-for whom, is not kept.
+Of the chain's states after the rival's parent, parts 1 to 3 read the
+end state alone. Part 4 also needs the set of keys the chain has named.
+A verifier builds that set for each bundle as it walks the bundle's
+chain. It is not part of the stored record. It is a set of keys and
+nothing else: when a key was named, and for whom, is not kept.
 
 Retired evidence is ignored, like a rival that fails any other check.
 It is not a settlement record beside the chain's entry, and it does not
@@ -1052,10 +1056,13 @@ it a finding.
 
 Together the two give this. Once a verifier has verified the entry that
 replaces a key, nothing that key signs later makes a finding for the
-verifier, moves it to another chain, or authorizes anything new. That
-holds for a signature of any kind: a receipt, an approval, a proposal,
-a consent, or the signature of an added key on an entry that others
-approved. The
+verifier or moves it to another chain. That holds for a signature of
+any kind on an entry beside the chain, below its end: a receipt, an
+approval, a proposal, a consent, or the signature of an added key on an
+entry that others approved. The key authorizes something new only if
+the group gives it back: an entry at the end of the verifier's chain,
+approved and settled by the keys in office there, that names it
+again. The
 key's signatures still count on the entries of the verifier's chain,
 which it settled or approved while in office.
 
@@ -2154,7 +2161,7 @@ core text must change before core relies on this standard.
 |---|---|
 | Explicit selectable governance | Implemented. The policy names four mechanism slots, unknown values fail closed, and the founding entry is the signed bootstrap. |
 | Exact transition authorization | Implemented. A signature covers the kind, the group XID, the sequence, the parent, the action, and the resulting state digest. Distinct principals are counted under the prior policy. |
-| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: an entry beside the chain that needs a signature of theirs made afterwards, at any sequence, is ignored, unless the chain later gives the key back to its member (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
+| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: an entry beside the chain, below its end, that needs a signature of theirs made afterwards is ignored, unless the chain has since given the key back to the same member, with the role where the signature is an approval (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
 | Optional predeclared recovery | Restricted. The only predeclared path is the exit key, and it replaces the witness and nothing else. Lost authority leaves governance unavailable, as the requirement allows. |
 | Conflict and settlement semantics | Implemented by `witness-v1`. |
 | Stable collective XID | Core amendment. The XID comes from the founding entry, and v1 binds no keyspace. |
