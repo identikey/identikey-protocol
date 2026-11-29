@@ -929,9 +929,19 @@ tip is at that entry or past it on the same chain. Checking a bundle
 that is then rejected stores no tip and does not count. A tip that the
 caller gave the verifier counts like one the verifier stored itself.
 
+The rule below is stated on the chain of the bundle in hand, and the
+stored tip is what holds a verifier to that chain. So a verifier with
+no record is also protected in any one call whose chain runs past the
+replacement: given the whole log, with an old key's rival beside it, it
+ignores the rival. What it lacks is the tip. It can be given a chain
+that ends before the replacement, and it cannot tell.
+
 **The second check.** A rival (§13) is **below the end** of the chain
 when its sequence is not past the chain's last settled entry. It has a
-settled entry of the chain beside it. Such a rival is checked like any
+settled entry of the chain beside it. An unreadable entry of the chain
+is never one of its settled entries, established or not: when the walk
+stops at an unreadable entry, the last settled entry is the one before
+it. Such a rival is checked like any
 entry against the state at its parent, and then a second time against
 the **end state**: the state at the chain's last settled entry. Both of
 these hold, or the rival is **retired evidence**.
@@ -947,14 +957,18 @@ these hold, or the rival is **retired evidence**.
    met again when only live approvals are counted. An approval that
    the first check counted toward a rule (§4.4) is **live** for that
    rule when, in the end state, its member is a member, holds the key
-   that signed, and holds the rule's role. A signature the first check
-   did not count toward a rule is not counted toward it here. The
+   that signed, and holds the rule's role. Keys are compared by their
+   encoded bytes. A signature the first check did not count toward a
+   rule is not counted toward it here. The
    rules are the ones the first check applied. For a readable entry
    they are the rule for its kind and each rule the role and key guard
    adds (§8.3). For an unreadable entry there is one, the `policy` rule
    (§15). Each rule's role, and the number of members it needs, are
    still taken from the state before the rival. A member counts once
-   per rule, when at least one of its approvals is live.
+   per rule, when at least one of its approvals is live. A rule that
+   applied for more than one reason, as the rule for the kind and under
+   the guard, is one rule and is met once. Two rules that name the same
+   role are two rules.
 
 Retired evidence is ignored, like a rival that fails any other check.
 It is not a settlement record beside the chain's entry, and it does not
@@ -980,7 +994,7 @@ its chain has the verifier's stored tip among its settled entries
 another chain, shows no conflict and no unsupported sequence, whatever
 its rivals hold. It is then refused for the tip, with one exception: a
 chain that ends at the entry before the tip, in a bundle that carries
-the tip as the rival that extends the chain, is accepted with a head
+the tip as a rival that extends the chain, is accepted with a head
 that is not current (§13, §14.1). A verifier with no stored tip and no
 stored head has nothing for a chain to reach, and every bundle may show
 it a finding.
@@ -1333,18 +1347,19 @@ head = Ed25519(
   any other verdict the stored tip is left as it was.
 - A verifier refuses a bundle that does not have the stored tip entry
   at the tip's sequence, either among the settled entries of its chain
-  or as the rival that extends the chain. A verifier that has accepted
+  or as a rival that extends the chain. A verifier that has accepted
   a log ending in a revocation at sequence 2 has stored the tip at 2.
   It refuses the log that ends at 1, with no head or with a head over 1
   that the witness signed before the revocation settled.
 - A bundle shows a finding only when its chain has the stored tip among
   its settled entries (§9.2, §14.1). A bundle whose chain does not
-  shows none, whatever its rivals hold. It is refused for the tip,
-  unless the record already holds a finding, which governs first, or
-  the bundle carries the tip as the rival that extends its chain, or it
-  is rejected first for a settled rival beside a pending entry (§14.1).
-  When the record holds a head and no tip, the same goes for the entry
-  of the stored head.
+  shows none, whatever its rivals hold. §14.1 then takes it in order,
+  and an earlier step may decide first: its bytes, a rejected entry of
+  its chain, a finding the record already holds, or a settled rival
+  beside a pending entry. Otherwise it is refused for the tip, unless
+  it carries the tip as a rival that extends its chain. When the record
+  holds a head and no tip, the same goes for the entry of the stored
+  head.
 - The tip is an entry hash. It is compared with the hashes of a
   bundle's entries and is never itself one of the two records of a
   conflict (§14.1).
@@ -1590,7 +1605,8 @@ the bundle, and nothing is stored.
 
 A conflict and an unsupported sequence are **findings**. A bundle shows
 a finding only when its chain has the verifier's stored tip among its
-settled entries (§9.2, §14.1). In a bundle whose chain does not, a
+settled entries, or the entry of the stored head when the record holds
+a head and no tip (§9.2, §14.1). In a bundle whose chain does not, a
 settled rival beside a settled entry, two settled rivals at one
 sequence, and an established unreadable entry, in the chain or as a
 rival, show nothing and store nothing.
@@ -1821,8 +1837,9 @@ record give the same verdict and store the same record.
    (`sibling-settled`, §13).
 7. **The stored tip.** When the record holds a tip, the bundle has the
    tip entry at the tip's sequence, among the settled entries of its
-   chain or as the rival that extends the chain (§10). A bundle that
-   does not is rejected (`tip-rollback`). A rival extends the chain
+   chain or as a rival that extends the chain (§10). A bundle that
+   does not is rejected (`tip-rollback`). Several rivals may extend the
+   chain, and the tip need be only one of them. A rival extends the chain
    only when the chain has no entry at the rival's sequence (§13). So a
    bundle whose walk stopped at an unreadable entry, and whose chain
    did not reach the tip at step 3, is rejected here. When the record
@@ -1990,7 +2007,8 @@ reported.
 Two more conditions come from §9.2. An unreadable rival below the end
 of the chain gets the second check, and one that is retired evidence is
 ignored. And an unreadable entry, in the chain or as a rival, makes no
-finding in a bundle whose chain lacks the verifier's stored tip
+finding in a bundle whose chain lacks the verifier's stored tip, or the
+entry of the stored head when the record holds a head and no tip
 (§14.1).
 
 When all four checks hold and neither condition rules the entry out, it
@@ -2248,7 +2266,7 @@ sequence in `intermediate`.
 | `rival-extends` | Entries 0 to 1 with a fresh head over 1, and as a rival the settled revocation at 2. Accept at 1, the head is not current, the grant is not live, and the tip is stored at 2. The same bundle again gives the same result. The bundle without the rival is then refused. An established unreadable entry at 2 as the rival. Unsupported, stored. |
 | `rival-two-settled` | The chain's entry at 1 pending, and two different settled rivals at 1. Conflict, stored. Two different settled rivals at the sequence after the last entry. Conflict, stored, state at the last entry. |
 | `grant-pending` | An entry pending at 3, a grant standing at 2, a fresh head over 2. Pending, the head is not current, and the grant is not live. The bundle that ends at 2 with the same head. Accept, and the grant is live. |
-| `replaced-keys` | The example of §9.2. Against a stored head and tip at 5, with the log to 5: a second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival. Retired evidence: accept at 5, and the record is unchanged. An unknown-kind entry made the same way. The same. A witness-only replacement at 1 signed by the dropped owners' keys with a receipt by the exit key, which is still in office. Retired evidence, for the approvals. The second entry beside the log ending at 1, against the same record. Refused for the tip, and nothing is stored. Their own chain from sequence 1 against the same record. Refused. On first contact: the log ending at 1 with the second entry as a rival. Conflict at 1, stored, and the log to 5 given afterwards is still conflict. The unknown-kind entry the same way. Unsupported at 1, stored. Their own chain with a fresh head. Accept, and the real log is then refused. The second entry with no receipt. Ignored. |
+| `replaced-keys` | The example of §9.2. Against a stored head and tip at 5, with the log to 5: a second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival. Retired evidence: accept at 5, and the record is unchanged. An unknown-kind entry made the same way. The same. A witness-only replacement at 1 signed by the dropped owners' keys with a receipt by the exit key, which is still in office. Retired evidence, for the approvals. The second entry beside the log ending at 1, against the same record. Refused for the tip, and nothing is stored. Their own chain from sequence 1 against the same record. Refused. On first contact: the log ending at 1 with the second entry as a rival. Conflict at 1, stored, and the log to 5 given afterwards is still conflict. The unknown-kind entry the same way. Unsupported at 1, stored. Their own chain with a fresh head. Accept, and the real log is then refused. The whole log to 5 with the second entry as a rival, on first contact. Retired evidence: accept at 5, and no finding is stored. The second entry with no receipt. Ignored. |
 | `tip-then-conflict` | Entries 0 to 1 with a head over 1 and a settled rival R at 2. Accept, the head is not current, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Refused for the tip, and nothing is stored. The same without R. Refused for the tip. Entries 0 to 2 with R at 2, and E as a rival. Conflict at 2, stored. Entries 0 to 1 with R and E both as rivals, against the stored tip at R. Accept at 1, the head is not current, and nothing is stored. The same bundle with no record. Conflict at 2, stored. |
 | `record-both-findings` | A stored record with a conflict at 3 and an unsupported sequence of 5. Conflict at 3. With a conflict at 5 and an unsupported sequence of 3. Unsupported at 3. With both at 4. Unsupported at 4. Each the same for a valid bundle, for bytes that are not a bundle, and for a bundle over the cap, and the record is stored unchanged. One bundle that shows a conflict at 2 and an established unreadable rival at 4. Both stored, and conflict at 2 is the verdict. |
 | `finding-replaces-lower` | A stored conflict at 4. A bundle that shows a conflict at 2. The stored pair is replaced, and conflict at 2 is the verdict. A bundle that shows a conflict at 6, and one that shows another pair at 4. The stored pair is kept. A stored unsupported sequence of 4 and an established unreadable rival at 2. Replaced by 2. One at 6. Kept at 4. Three settled entries at one sequence in one bundle. The pair stored is the two lowest entry hashes, in either order of `rival`. |
