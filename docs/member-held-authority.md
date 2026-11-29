@@ -50,19 +50,23 @@ and a quorum over it is wanted.
    holds the signing key and signs after a passkey assertion). No group
    approval ceremony exists yet to check it against.
 
-4. **A replaced key keeps its power over the sequences where it was
-   valid.** Found on 2026-11-28 while reviewing the verifier, and now
-   stated in the standard, §9.2. An entry at a past sequence is judged
-   under the roster, the witness key, and the exit key of the state
-   before it, whenever it is made. So keys that once met the `policy`
-   rule, with the witness key or the exit key of that time, can later
-   freeze the group at that sequence or show a verifier on first
-   contact another chain. With the exit key they need no witness.
-   Rotating out a stolen key ends its use going forward and nothing
-   more. A sole founder who keeps the founding exit key can do this
-   alone, after handing the group to others. v1 states this and does
-   not mitigate it. The anchor is what removes it, which moves the
-   anchor up the order below.
+4. **A replaced key is retired for each verifier when that verifier
+   verifies the replacement.** Found on 2026-11-28 while reviewing the
+   verifier: an entry at a past sequence is judged under the roster,
+   the witness key, and the exit key of the state before it, whenever
+   it is made, so replaced keys could freeze or stop a group at an old
+   sequence. The user did not accept that, and on 2026-11-29 the
+   standard got the key-retirement rule (§9.2). A rival beside the
+   chain is checked a second time against the state at the end of the
+   chain, and a bundle shows a finding only when its chain has the
+   verifier's stored tip. So re-keying a seat, replacing a witness, or
+   naming another exit key ends what the old key can do to every
+   verifier that has verified the change. What is left: a verifier on
+   first contact, or one that is behind, still trusts the old keys.
+   Starting a verifier with a trusted tip narrows that, and the anchor
+   removes it. A sole founder who keeps the founding exit key is locked
+   out once the group names another and relying parties have verified
+   that entry.
 
 One rule sorts the options. Signing authority never needs a shared
 secret, because a list of signatures does the job. Only secrecy needs a
@@ -160,6 +164,23 @@ was a mistake waiting to happen.
   three adoption cases (valid, no outgoing receipt, a later-layout
   signature attached).
 
+## Later: halt and recover
+
+Asked for by the user on 2026-11-28 as the "breach method", and put
+under future work on 2026-11-29. Not designed. The shape discussed:
+
+- **Halt** at a low bar. Any one owner can stop the group, so that
+  nothing new is authorized while a leak is looked into.
+- **Recover** at the `policy` quorum: replace the keys, void the
+  grants, resume, and publish the new position.
+- It should also lift a finding that replaced keys put into a verifier
+  before that verifier had verified their replacement. Key retirement
+  (§9.2) does not do that.
+- Related, also later: a short list for instant revocation of sensitive
+  operations, and an abort that works like a delayed send (the witness
+  holds its receipt for a time, or the signers of an entry may withdraw
+  it inside a window).
+
 ## Still unconfirmed
 
 - The first `identikey` group is founded with the user's XID as the
@@ -187,7 +208,8 @@ fixed, so it is no longer on this list.
    is founded.
 5. Step 3 above, as a protocol change.
 
-Not yet placed: the anchor. Fact 4 above makes it the only thing that
-removes the power of replaced keys, so it may belong before step 3.
+Not yet placed: the anchor. After key retirement it is what protects a
+verifier on first contact or behind a replacement (fact 4), so it may
+belong before step 3. Also not placed: halt and recover, above.
 After the core change lands, the standard's §16 map needs bringing into
 line with it: the core reviews found the map generous in two rows.
