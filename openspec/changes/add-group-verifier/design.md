@@ -669,3 +669,18 @@ the 65,536-byte entry bound them. `limit-member-roles` keeps its name.
 `exit-conflict`, `tip-stored` (a record holding only a tip).
 `finding-before-tip` is replaced by `finding-needs-tip`. New:
 `retired-witness`, `retired-approvals`.
+
+### R1, third part (advise 2026-11-29, Q1)
+
+The reader of record showed that the second check as first written
+retired a key's approvals and the settling key and nothing else. Every
+entry also needs its proposer's signature, whether or not the proposer
+counts toward a rule, and a roster entry needs the consent of a member
+who gains a role. A retired key could still supply either. The second
+check now has a third part: the proposer's key is still a key of the
+same member in the end state, and a consent is given again counting only
+added keys and old keys the member still holds. The boundary is every
+signature by an old key that the first check required. Added keys are
+outside it, because any key can be an added key. A signature the rival
+did not need does not retire it, or whoever assembled the bundle could
+strip it anyway.

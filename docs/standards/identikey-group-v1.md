@@ -787,7 +787,8 @@ each verifier from the time that verifier verifies the re-keying entry.
 The lost key is still a key of the roster in every state before the
 re-keying, and it can still sign a second entry at one of those
 sequences. To a verifier that has verified the re-keying, its approval
-there is no longer live, and evidence that needs it is retired (§9.2).
+there is no longer live and it is no longer a proposer's key, and
+evidence that needs it for either is retired (§9.2).
 A verifier that has not verified the re-keying cannot know of it. To
 that verifier the lost key, with the other keys of a quorum of its time
 and the witness key or the exit key of that time, can still settle such
@@ -860,7 +861,12 @@ settles it.
   the entry with the record is effective and the other is rejected, in
   either arrival order.
 - Two settlement records for different entries at one sequence freeze
-  the group at the predecessor (§9.3). Arrival order does not choose.
+  a verifier at the predecessor when both count for it (§9.3). A record
+  counts when it is not retired evidence and the bundle's chain has the
+  verifier's stored tip (§9.2, §14.1). Between two records that count,
+  the order in which a bundle lists them does not choose. Which records
+  count can depend on which entry the verifier verified first (§9.2,
+  §9.4).
 
 An honest witness validates an entry before it signs, and signs at most
 one entry per `(xid, seq)`. That holds for as long as it has the key:
@@ -943,8 +949,8 @@ is never one of its settled entries, established or not: when the walk
 stops at an unreadable entry, the last settled entry is the one before
 it. Such a rival is checked like any
 entry against the state at its parent, and then a second time against
-the **end state**: the state at the chain's last settled entry. Both of
-these hold, or the rival is **retired evidence**.
+the **end state**: the state at the chain's last settled entry. All
+three of these hold, or the rival is **retired evidence**.
 
 1. *The settling key is still in office.* The key that signed the
    rival's receipt is, in the end state, `policy.witness.key` for a
@@ -969,6 +975,30 @@ these hold, or the rival is **retired evidence**.
    applied for more than one reason, as the rule for the kind and under
    the guard, is one rule and is met once. Two rules that name the same
    role are two rules.
+
+3. *The other signatures the rival needed are still held.* Two
+   signatures by old keys are required apart from any rule.
+   - The proposer's. The `actor` key (§4.4, and check 2 of §15 for an
+     unreadable entry) is, in the end state, a key of the member that
+     held it in the state before the rival. The proposer need hold no
+     role, there or here.
+   - A member's consent to a role it gains in a `group.roster` entry
+     (§8.5). The consent is given again when only two kinds of
+     signature are counted: one by a key the entry adds to that member,
+     and one by an old key that the entry leaves with the member and
+     that the member still holds in the end state. An unreadable entry
+     has no consent the verifier can read, and this point does not
+     apply to it.
+
+The three parts cover every signature by an old key that the first
+check required: the approvals each rule needed, the proposer's, and a
+consent given with an old key. So the test is whether the rival could
+stand on the old keys that are still held. A signature it did not need,
+by an old key that is no longer held, does not make it retired
+evidence. Signatures by added keys are not looked at. An added key
+signs to show that it works and that its holder agrees (§8.5). Any key
+could do that, a key that was once the group's included, so a rival
+gains nothing from what such a key used to be.
 
 Retired evidence is ignored, like a rival that fails any other check.
 It is not a settlement record beside the chain's entry, and it does not
@@ -1024,13 +1054,14 @@ Take a verifier that has verified the log to 5, so its stored tip is at
   witness in the end state, so the rival is retired evidence.
 - **A's and B's old keys with W.** They can sign and settle a second
   entry at 1 or 2, of a kind v1 knows or of one it does not. As a rival
-  beside the group's log it is retired evidence twice over: W is not in
-  office at 5, and A and B are not members at 5. Their own chain from
+  beside the group's log it is retired evidence three times over: W is
+  not in office at 5, A's and B's approvals are not live at 5, and
+  whichever of them proposed it is not a member at 5. Their own chain from
   sequence 1 lacks the tip and is refused.
 - **A's and B's old keys with X.** X is still the exit key at 5, so the
   first part of the second check holds for a witness-only replacement
   they settle with an exit receipt at any sequence from 1 to 4. The
-  second part fails. `2 of owner` needs two live approvals, and neither
+  second part fails, and so does the third. `2 of owner` needs two live approvals, and neither
   A nor B is a member at 5. The rival is retired evidence. Had only A
   been dropped, B's approval would be live and one live approval would
   still not meet the rule. With X they need no witness, which is why
@@ -1089,6 +1120,12 @@ write, so expiry (§8.6) limits none of it.
 - *A stored finding stays.* The rule works forward for each verifier. A
   conflict or an unsupported sequence that a verifier stored before it
   verified a replacement is not lifted by the replacement (§9.3, §15).
+- *A finding depends on how it is shown.* A verifier with a stored tip
+  takes a finding only from a bundle built on the chain of that tip. Two
+  settled entries at one sequence that reach it in any other bundle show
+  it nothing, though no key has been replaced (§14.1). And whoever holds
+  a valid chain that replaces a key can show a verifier on first contact
+  that chain, and the rival that depends on the key is ignored.
 
 **What limits the rest in v1.**
 
@@ -1218,8 +1255,14 @@ depends on which it verifies first.
   other entry is retired evidence and is ignored (§9.2).
 - A verifier that is given the witness's entry first follows that one,
   and refuses the group's log for the tip. Shown the exit entry as a
-  rival on its own chain, it freezes: the exit key is still in office
-  there, and the owners' approvals are live.
+  rival on its own chain, it freezes when the exit entry passes the
+  second check there: at the end of that chain the exit key is still in
+  office, enough of the owners' approvals are still live, and the
+  proposer still holds its key. That is so when the witness's entry and
+  the entries after it on that chain change none of these. When that
+  chain has named another exit key, or has dropped or re-keyed enough of
+  those owners, the exit entry is retired evidence. The verifier ignores
+  it and carries on along the witness's entry (§9.2).
 
 Waiting for the earlier entry to expire does not help, because the
 witness can backdate. So owners get an exit entry to the group's
@@ -1231,8 +1274,10 @@ witness. They are retired evidence to a verifier that has verified the
 exit entry, and they count for a verifier that has not (§9.2).
 
 Two different witness replacements at one sequence, each with an exit
-receipt, are also two settlement records and freeze the group. An exit
-leaves the exit key in office, so neither retires the other. When the
+receipt, are also two settlement records, and a verifier given both in
+one bundle freezes. An exit leaves the exit key and the roster as they
+were, so neither retires the other. Entries that follow one of them on
+a chain can still retire the other, as for any rival (§9.2). When the
 exit key and the approving keys are held by the owners of the day, that
 is the owners' own fault. When they are an exit key and member keys
 that have left the owners' hands, it is the case of §9.2, and the
@@ -2005,8 +2050,9 @@ The four checks are taken in order, and the first that fails is the one
 reported.
 
 Two more conditions come from §9.2. An unreadable rival below the end
-of the chain gets the second check, and one that is retired evidence is
-ignored. And an unreadable entry, in the chain or as a rival, makes no
+of the chain gets the second check, on the receipt's key, on the
+approvals that met the `policy` rule, and on the proposer's key, and
+one that is retired evidence is ignored. And an unreadable entry, in the chain or as a rival, makes no
 finding in a bundle whose chain lacks the verifier's stored tip, or the
 entry of the stored head when the record holds a head and no tip
 (§14.1).
@@ -2232,7 +2278,7 @@ sequence in `intermediate`.
 | `exit-receipt` | A witness-only replacement settled by the exit key. Accepted, and later heads are by the new witness. |
 | `exit-not-admissible` | An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending. |
 | `exit-is-witness` | A policy whose exit key is its witness key. Rejected. |
-| `exit-conflict` | The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and no finding is stored. Two exits at one sequence. Conflict. |
+| `exit-conflict` | The chain's entry at a sequence is an ordinary entry settled by the witness, which leaves the exit key and the roster as they were, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same where a later entry of that chain names another exit key. The exit entry is retired evidence: accept, and no finding is stored. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and no finding is stored. Two exits at one sequence. Conflict. |
 | `witness-is-member-key` | A policy whose witness key is a member key. Rejected. |
 | `head` | Transcript bytes and a valid head. |
 | `head-rollback` | A stored head at 9 and a stored tip at 9, a log ending at 7. Refused for the tip. A stored record with a head at 9 and no tip, a log ending at 7. Refused for the head. |
@@ -2273,6 +2319,7 @@ sequence in `intermediate`.
 | `finding-needs-tip` | A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry, signed by keys in office at 3. No finding: refused for the tip, and nothing is stored. The same log with an established unreadable rival at 2. Refused for the tip. A log whose entries 0 to 3 are settled and whose entry at 4 is unreadable and passes the four checks. Refused for the tip. The log to 5 with the settled rival at 2. Conflict at 2, stored. That bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A record with a head at 5 and no tip, and the log ending at 3 with the settled rival at 2. Refused for the head, and nothing is stored. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored. |
 | `retired-witness` | A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and no finding is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check. |
 | `retired-approvals` | Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence. |
+| `retired-proposer` | Witness unchanged, rule `2 of owner`, and a member who holds no role that a rule names. An unknown-kind rival proposed by that member and signed by two owners, where the chain later re-keys the proposer and leaves the owners as they were. Retired evidence: accept, and no finding is stored. The same where the chain leaves the proposer's key in place. Unsupported. A readable rival proposed by an owner the chain later re-keys, with two other owners' approvals live. Retired evidence. A roster rival that gives a member a role, where the member consents with an old key that the chain later removes from it. Retired evidence. The same where the member consents with a key the rival adds. Conflict. A rival that carries a signature it did not need, by an old key the chain later removes. Conflict. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
 
 ### 17.1 Names
