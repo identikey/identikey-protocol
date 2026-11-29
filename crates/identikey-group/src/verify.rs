@@ -67,6 +67,11 @@ pub struct Input<'a> {
     pub grant: Option<&'a [u8]>,
     /// The most bundle bytes the caller will read, or `None` for no cap.
     /// A bundle over it is rejected as evidence (`bundle-too-large`, §13).
+    ///
+    /// Set a cap for every bundle from a source you do not control. The
+    /// bundle is decoded before its shape is checked, and decoding can take
+    /// about 75 bytes of memory for each byte of input: 8 MB of junk measured
+    /// 598 MB. With a cap, an oversized bundle is refused before it is read.
     pub cap: Option<u64>,
 }
 

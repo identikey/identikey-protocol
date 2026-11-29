@@ -587,3 +587,20 @@ reading the crate.
   than 200, 201 and 1, and this standard uses 40000 and 40020. Its
   worked example has wrong hex. A direct fix, filed separately.
 - A rule that lets a verifier ignore old rivals, and the anchor. See A1.
+
+### Measurements after the fixes (review F3)
+
+Release build, `/usr/bin/time -l`, 2026-11-28, crate at `b94f4c9`.
+
+| Input | Size | Peak memory before | After | Time before | After |
+|---|---|---|---|---|---|
+| 160 members, 8,011 entries | 4.2 MB | 279 MB | 38 MB | 4.16 s | 4.03 s |
+| 1,024 standing grants plus 6,000 revoke and delegate entries | 3.7 MB | 357 MB | 35 MB | 3.01 s | 2.93 s |
+| 2,000 delegates, never revoked | 1.05 MB | 102 MB | 13 MB | 0.88 s | 0.30 s |
+| 8 MB junk array, no cap given | 8 MB | 598 MB | 598 MB | 0.57 s | 0.78 s |
+
+The third input is now rejected at the 1,025th delegate. The junk array
+is unchanged when the caller gives no cap: the bundle is decoded before
+its shape is checked. With a cap it is refused before it is read. The
+doc comment on `Input::cap` says a caller sets one for any source it
+does not control. Time is signature verification and did not move.
