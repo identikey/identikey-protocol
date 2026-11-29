@@ -463,9 +463,17 @@ pub(crate) fn read_found(body: &CBOR) -> Result<FoundBody, Reason> {
 }
 
 /// `group` and `seq` where they can be read, for §14 step 2 before step 3.
+///
+/// Each is looked up by its text key and read on its own: `group` when its
+/// value is a 32-byte string, `seq` when its value is an unsigned integer.
+/// Nothing else in the map suppresses either, a key that is not text
+/// included. A field that is absent or not that shape is left to step 3.
 pub(crate) fn peek_group_seq(body: &CBOR) -> (Option<[u8; 32]>, Option<u64>) {
-    let Ok(f) = Fields::of(body) else { return (None, None) };
-    (f.get("group").and_then(|g| cbor::bytes32(g).ok()), f.get("seq").and_then(cbor::as_unsigned))
+    let Some(map) = body.as_map() else { return (None, None) };
+    (
+        lookup(map, "group").and_then(|g| cbor::bytes32(g).ok()),
+        lookup(map, "seq").and_then(cbor::as_unsigned),
+    )
 }
 
 struct Common {

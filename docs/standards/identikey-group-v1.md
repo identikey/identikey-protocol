@@ -1552,11 +1552,29 @@ Three points fix which step a fault belongs to.
   (`kind-position`), a first entry of a kind the verifier does not
   implement (`founding-unreadable`), a founding policy that names a
   mechanism or a visibility it does not know (`mechanism-unknown`), the
-  XID, `group`, `seq`, and the parent hash. Step 2 compares `group` and
-  `seq` only when the body is a map that holds them in their shape: a
-  32-byte string and an unsigned integer. When it does not, step 2
-  passes on that point and step 3 reports the shape. A `group` of 31
-  bytes is `shape-length`, not `group-mismatch`.
+  XID, `group`, `seq`, and the parent hash.
+- Step 2 reads `group` and `seq` this way, and no other:
+  - Only an entry after the founding one is compared. A founding body
+    does not carry `group` or `seq`. One that carries either has an
+    unknown key, which step 3 reports (`shape-unknown-key`).
+  - The two fields are compared each on its own. Step 2 compares
+    `group` with the XID when the body is a map and the value under
+    the text key `group` is a byte string of 32 bytes. It compares
+    `seq` with the prior `seq` plus one when the value under the text
+    key `seq` is an unsigned integer that fits in 64 bits. No other key
+    of the map stops either comparison, a key that is not text
+    included.
+  - A field that is absent, or is not that shape, is not a fault of
+    step 2. Step 3 reports it. A `group` of 31 bytes is never
+    `group-mismatch`, and a `seq` that is not an unsigned integer is
+    never `seq-mismatch`.
+  - So a `group` of 31 bytes beside a wrong `seq` is `seq-mismatch`. A
+    wrong `group` beside a `seq` that is text is `group-mismatch`. A
+    wrong `group` in a map that also has a key that is not text is
+    `group-mismatch`, because step 2 comes before the closed-map rule
+    of step 3.
+  - When both comparisons fail, either name may be reported. That is
+    the rule above for two faults in one step.
 - Step 4 needs the keys the entry adds before step 5 has applied the
   entry. They are the keys of the members in the founding `roster` or
   in `set` that are not old keys.
@@ -2017,7 +2035,7 @@ sequence in `intermediate`.
 | `grant-kept` | A policy change with `keep`. Still live. |
 | `grant-reissued` | Delegated, revoked, delegated again. Standing. |
 | `state-digest-mismatch` | A wrong `state` with valid signatures and receipt. Rejected. |
-| `reducer-rejections` | One case per rejection in §6, and one per shape rule in §5.2. |
+| `reducer-rejections` | One case per rejection in §6, and one per shape rule in §5.2. Step 2 before step 3 for `group` and `seq` (§14): a `group` of 31 bytes beside a wrong `seq`, a wrong `group` beside a `seq` that is text, and a wrong `group` beside a key that is not text each report the step 2 name. The right `group` and `seq` beside a key that is not text is `shape-unknown-key`. |
 | `mechanism-unknown` | A founding policy with another `settle` value. Rejected. |
 | `threshold-form-unknown` | A `k` that is not a number, `majority`, or `all`. Rejected. |
 | `unreadable-established` | An unknown kind at sequence 3, approved under `policy` and settled. State at 2, nothing authorized, and still nothing when later given the shorter log with a fresh head. A grant standing at 2 is refused. |

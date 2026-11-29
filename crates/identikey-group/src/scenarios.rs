@@ -1549,6 +1549,14 @@ pub fn reducer_rejections() -> Vec<Case> {
     let shape =
         |name: &str, body: CBOR, reason: Reason| g.rejected(s, name, raw_roster(&g, body), reason);
     let d_member = |keys: Vec<CBOR>, roles: &[&str]| CBOR::from(vec![member_raw(D, keys, roles)]);
+    let with_int_key = |body: &CBOR| {
+        let mut m = body.as_map().expect("a map").clone();
+        m.insert(7u64, 1u64);
+        CBOR::from(m)
+    };
+    let non_text_key_only = with_int_key(&rb);
+    let non_text_key =
+        with_int_key(&with_field(&rb, "group", Some(CBOR::to_byte_string([0x77u8; 32]))));
     let mut unsorted_keys = vec![key(D).to_cbor(), key(A2).to_cbor()];
     if key(D) < key(A2) {
         unsorted_keys.reverse();
@@ -1659,6 +1667,35 @@ pub fn reducer_rejections() -> Vec<Case> {
             "group of 31 bytes",
             with_field(&rb, "group", Some(CBOR::to_byte_string([1u8; 31]))),
             Reason::ShapeLength,
+        ),
+        // §14 step 2 reads `group` and `seq` each on its own.
+        shape(
+            "group of 31 bytes beside a wrong seq",
+            with_field(
+                &with_field(&rb, "group", Some(CBOR::to_byte_string([1u8; 31]))),
+                "seq",
+                Some(CBOR::from(9u64)),
+            ),
+            Reason::SeqMismatch,
+        ),
+        shape(
+            "another group beside a seq that is text",
+            with_field(
+                &with_field(&rb, "group", Some(CBOR::to_byte_string([0x77u8; 32]))),
+                "seq",
+                Some(CBOR::from("1")),
+            ),
+            Reason::GroupMismatch,
+        ),
+        shape(
+            "another group beside a key that is not text",
+            non_text_key.clone(),
+            Reason::GroupMismatch,
+        ),
+        shape(
+            "the right group and seq beside a key that is not text",
+            non_text_key_only.clone(),
+            Reason::ShapeUnknownKey,
         ),
         shape(
             "state of 33 bytes",
