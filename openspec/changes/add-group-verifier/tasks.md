@@ -11,7 +11,10 @@
 - [x] Amend the standard for rulings A1 to A10 in `design.md`. The author's proposal. The gaps box above closes with this. Done, with J1 from the first advise as §14.1.
 - [x] Fresh advise after preparation Accepted at `5e8f095` by `astra-arch-review`, the reader of record, with no required changes (`reviews/2026-11-28-advise-astra-2.md`), after the fallback reader's L1 (the step 2 rule for `group` and `seq`) was written in. Before that, accepted at `1dec1d3` by the same reader (`reviews/2026-11-28-advise-astra.md`). Before that, accepted at `eaff0e7` by `grok-arch-review` (`reviews/2026-11-28-advise-grok-2.md`), after one send-back (J1). The usual reader, `astra-arch-review`, hit a usage limit mid-read and the workflow's fallback reader took over; its unfinished file is not a verdict and is not kept. The conductor ticked this line from the reader's written accept, because the reader was told not to edit this file while another agent had uncommitted work in the tree.
 - [x] Bring the crate, the vectors, and the checker into line with the amended standard: rulings A2 to A9 and B1 to B4.
-- [ ] ASK: the user confirms A1 (what replaced keys can still do, stated and not mitigated in v1), A2 (the stored record gains the tip), and A3 (16 roles per member, 1,024 standing grants, nesting 16).
+- [x] Amend the standard for rulings R1 (key retirement) and R2 (64 roles per member) in `design.md`, decided by the user on 2026-11-29.
+- [ ] Bring the crate, the vectors, and the checker into line with R1 and R2.
+- [ ] Fresh advise after preparation, on the standard as amended for R1 and R2, with the crate and the vectors.
+- [ ] ASK: the user confirms A2 (the stored record gains the tip). Decided already: A1 is replaced by R1, the roles limit is 64 per member (R2), and 1,024 standing grants stands (`steer.md`). Nesting 16 has had no objection.
 
 Out of scope, not owed here:
 

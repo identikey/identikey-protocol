@@ -8,6 +8,26 @@ what the user said about them.
 
 ## Decided
 
+- 2026-11-29, user, on A1: "yeah write the retirement rule." The
+  standard gets the key-retirement rule the author proposed on
+  2026-11-28: once a verifier has verified the entry that replaces a
+  key, that key proves nothing new to it at any sequence. Written as
+  ruling R1 in `design.md`. This supersedes "Not accepted as written"
+  below, which is kept as the record of the objection.
+- 2026-11-29, user, on the roles limit: "i was thinking max 64 roles
+  per user", with the limit there only against memory exhaustion, and
+  "a high limit should be okay and should never limit even a large /
+  long-lived group." So 64 roles per member, and no separate limit per
+  group. This corrects the author's reading of 2026-11-28 below.
+  Ruling R2.
+- 2026-11-29, user: the limit of 1,024 standing grants is fine for the
+  planned use, and is to be raised if use needs more.
+- 2026-11-29, user: the halt ("breach") method is future work. Filed
+  as a bead and in `docs/member-held-authority.md`.
+- 2026-11-29, user, on words: a guild is a group with an identity, and
+  the meaning is still taking shape. Until there is a technical
+  difference the word is for screens.
+
 - 2026-11-28, user, on A3: the roles limit is too low. "More than 16
   roles - maybe 64. That's per group." Taken by the author as: a group
   has at most 64 distinct roles, and there is no separate limit per
@@ -31,8 +51,8 @@ what the user said about them.
 
 ## Still open
 
-- A2 (the stored tip) and the limit of 1,024 standing grants: no word
-  yet.
+- A2 (the stored tip): the user asked on 2026-11-29 for it to be
+  explained again. No decision yet.
 - For later, not this change: an abort that works like a delayed send
   (the witness holds its receipt for a time, or a revocation window in
   which the signers who approved an entry can withdraw it).

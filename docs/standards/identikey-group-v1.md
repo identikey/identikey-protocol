@@ -1,9 +1,10 @@
 # IdentiKey Group v1
 
 **Status:** Draft spec. Amended 2026-11-28, after the reference
-verifier was built and reviewed. The test vectors of §17 follow the
+verifier was built and reviewed, and 2026-11-29, for key retirement
+(§9.2) and the roles limit (§5.4). The test vectors of §17 follow the
 amended text.
-**Date:** 2026-11-27, amended 2026-11-28
+**Date:** 2026-11-27, amended 2026-11-28 and 2026-11-29
 **Reference verifier:**
 [`crates/identikey-group`](../../crates/identikey-group), which also
 generates the vectors. Entries ride
@@ -457,7 +458,8 @@ one.
 Fixed in v1.
 
 - A roster holds at most 256 members. A member holds at most 8 keys
-  and at most 16 roles.
+  and at most 64 roles. A group has no separate limit on its distinct
+  roles: the roster limit and the entry size limit bound them.
 - An entry after the founding one carries at most 64 signatures by old
   keys and adds at most 16 keys, each of which signs. That is 80
   signatures at most.
@@ -780,13 +782,17 @@ A member who loses a key is re-keyed by the other holders: a
 guard, signed by the new key. The entry does not need the lost key, and
 once it settles, the lost key approves nothing at any later sequence.
 
-That holds forward only. The lost key is still a key of the roster in
-every state before the re-keying. With the other keys of a quorum of
-that time it can still approve a second entry at one of those
-sequences, and with the witness key or the exit key of that time such
-an entry can be settled (§9.2). A key that was copied and not lost is
-in the same position. Re-keying takes a key out of the group's future.
-It does not take it out of the group's past.
+For later sequences that holds at once. For earlier ones it holds for
+each verifier from the time that verifier verifies the re-keying entry.
+The lost key is still a key of the roster in every state before the
+re-keying, and it can still sign a second entry at one of those
+sequences. To a verifier that has verified the re-keying, its approval
+there is no longer live, and evidence that needs it is retired (§9.2).
+A verifier that has not verified the re-keying cannot know of it. To
+that verifier the lost key, with the other keys of a quorum of its time
+and the witness key or the exit key of that time, can still settle such
+an entry. A key that was copied and not lost is in the same position.
+So a group publishes a re-keying promptly.
 
 When too few holders are left to meet a rule, that rule cannot be met
 and nothing lowers it. The group keeps its last state. Live grants run
@@ -824,8 +830,9 @@ The **admissible key** for an entry is the witness key of the policy in
 force before the entry. For the founding entry it is the witness the
 entry names. Where §9.4 allows, the prior policy's exit key is also
 admissible, with its own label. Admissibility goes by sequence and not
-by date. A key stays admissible for its entries at any later time,
-including after the group has replaced it (§9.2).
+by date. For an entry of the chain a verifier follows, the key stays
+admissible whatever the chain does later. For an entry beside that
+chain, a key the chain has since replaced no longer counts (§9.2).
 
 A **settlement record** for an entry is any receipt that verifies under
 an admissible key over that entry's transcript, with `time` not later
@@ -864,19 +871,23 @@ while it is in office and after the group has replaced it.
 `witness-v1` is one operator at a time. A v1 verifier trusts it for
 three things: ordering, its clock, and currentness.
 
-The trust does not end when the group replaces the witness. A replaced
-witness key is still admissible for the entries up to and including
-its replacement, and can still sign a head over any state before that
-replacement (§9.2). So a v1 verifier trusts every witness key the group has ever
-named, each for its own sequences, and for as long as the key exists.
+For a verifier, the trust in a witness key ends when that verifier has
+verified the entry that replaces it. From then on a receipt by the
+replaced key counts only on the entries of the verifier's own chain,
+which that key settled while in office. Beside the chain it is retired
+evidence, and a head by it over the old prefix is refused (§9.2, §10).
+A verifier that has not verified the replacement still trusts the old
+key. That is every verifier on first contact, and every verifier that
+is behind.
 
 What a witness key cannot do by itself, whatever it signs: author an
 entry, change the roster or the rules, issue or restore a grant, or
 make an entry effective that lacks its approvals. The hosted witness
 cannot take a group over. That is a statement about a witness key
-alone. A witness key together with the keys of a quorum can do more,
-and that includes a quorum of an earlier sequence whose members have
-since been dropped or re-keyed (§9.2).
+alone. A witness key together with the keys of a quorum can do more.
+Against a verifier that has not verified their replacement, that
+includes a replaced witness key and the keys of a quorum whose members
+have since been dropped or re-keyed (§9.2).
 
 What a dishonest witness can do:
 
@@ -889,11 +900,9 @@ What a dishonest witness can do:
 - **Freeze.** If two approved entries exist at one sequence, it can
   settle both, or settle one while the exit key settles the other. It
   cannot invent the second entry. Keys that met the rule at that
-  sequence must have signed it. Those are keys of the roster before
-  that entry, whoever is on the roster now. They can sign at any later
-  time, including after their members were dropped or re-keyed, and the
-  witness of that sequence can settle what they sign at any later time,
-  including after it was replaced (§9.2).
+  sequence must have signed it. A verifier that has verified the
+  replacement of that witness, or of enough of those keys, ignores the
+  second entry (§9.2).
 - **Hide.** It can sign a fresh head over an old entry and so conceal a
   later revocation from a verifier that has not seen the later entries.
 
@@ -903,110 +912,182 @@ A receipt is checked under the witness key of the policy before its
 entry (§9). A rule is checked against the roster before its entry
 (§4.4, §8). Both go by sequence. Neither asks when a signature was
 made, and a verifier could not tell if it asked. So a key the group has
-replaced is still good for the sequences where it was good, at any
-later time. That is true of a member key, a witness key, and an exit
-key. Replacing a key ends its use on later entries. It does not end its
-power over earlier ones, and nothing in v1 does.
+replaced can still sign, at any later time, something that checks
+against the sequences where it was good. That is true of a member key,
+a witness key, and an exit key.
 
-An example. Owners A, B, and C found a group with every rule
+This section says what such a signature is worth. To a verifier that
+has verified the key's replacement it is worth nothing. A verifier that
+has not verified the replacement cannot know of it, and is still
+exposed.
+
+**The second check.** A rival (§13) is **below the end** of the chain
+when its sequence is not past the chain's last settled entry. It has a
+settled entry of the chain beside it. Such a rival is checked like any
+entry against the state at its parent, and then a second time against
+the **end state**: the state at the chain's last settled entry. Both of
+these hold, or the rival is **retired evidence**.
+
+1. *The settling key is still in office.* The key that signed the
+   rival's receipt is, in the end state, `policy.witness.key` for a
+   receipt by the witness, and `policy.exit` for an exit receipt. Keys
+   are compared by their encoded bytes (§2.2). An end state with no
+   `exit` has no exit key in office.
+2. *The approvals are still held.* Every rule the rival had to meet is
+   met again when only live approvals are counted. An approval (§4.4)
+   is **live** for a rule when, in the end state, its member is a
+   member, holds the key that signed, and holds the rule's role. The
+   rules are the ones the first check applied. For a readable entry
+   they are the rule for its kind and each rule the role and key guard
+   adds (§8.3). For an unreadable entry there is one, the `policy` rule
+   (§15). Each rule's role, and the number of members it needs, are
+   still taken from the state before the rival. A member counts once
+   per rule, when at least one of its approvals is live.
+
+Retired evidence is ignored, like a rival that fails any other check.
+It is not a settlement record beside the chain's entry, and it does not
+establish an unreadable entry. The bundle is not rejected for it, and
+nothing is stored.
+
+A rival whose parent is the chain's last settled entry is not below the
+end. It gets no second check, because the end state is the state at its
+parent. The entries of the chain get no second check either. A chain is
+judged entry by entry, each against the state before it, and that is
+replay (§6).
+
+A key that the group replaced and later named again is in office in an
+end state that names it. The second check reads the end state and
+nothing between.
+
+**The tip comes first.** The second check is only as good as the chain
+that gives the end state. A chain that ends before a key was replaced
+shows that key still in office. So a bundle shows a finding only when
+its chain has the verifier's stored tip among its settled entries
+(§10, §14.1). A bundle whose chain stops short of the tip, or is
+another chain, shows no conflict and no unsupported sequence, whatever
+its rivals hold, and it is refused for the tip.
+
+Together the two give this. Once a verifier has verified the entry that
+replaces a key, as an entry of its chain, nothing that key signs later
+changes what the verifier holds. The key's signatures still count on
+the entries of that chain, which the verifier has already verified.
+
+**An example.** Owners A, B, and C found a group with every rule
 `2 of owner`, witness W, and exit key X. At sequence 2 a policy entry
 replaces W with a new witness and changes nothing else. At 3, D and E
 join as owners. At 4, A and B are dropped. At 5 a grant is delegated,
-and the new witness signs a fresh head over 5. After all of that:
+and the new witness signs a fresh head over 5.
 
-- **W alone.** W is still the witness named in the states at 0 and 1,
-  so it can sign a fresh head over either (§10). It is still admissible
-  for the entries at 1 and 2, so it can sign a receipt, with any time,
-  on any approved entry there. If an approved entry was ever left
-  unsettled at 1 or 2, W can settle it now, and that is a second
-  settlement record (§9.3). W cannot make an approval.
-- **A's and B's old keys alone.** They still meet `2 of owner` in the
-  states at 0 to 3, so they can approve a new entry at any sequence
-  from 1 to 4. They cannot settle one. An entry with their signatures
-  and no settlement record is pending in a chain and is ignored as a
-  rival (§13).
-- **A's and B's old keys with W.** At sequence 1 or 2 they can do three
-  things.
-  - *Freeze.* They sign and settle a second entry there. A verifier
-    that verifies it beside the group's own entry, in one bundle,
-    stores a conflict, whatever head and tip it has stored, and a
-    freeze is permanent (§9.3, §14.1).
-  - *Stop.* They sign and settle an entry of a kind no v1 verifier
-    implements. It is established (§15). Every v1 verifier that is
-    given it stores unsupported at that sequence and reports that for
-    the group from then on.
-  - *Fork.* They sign and settle a policy entry that names a witness
-    of their own, and go on from there: another chain, with a fresh
-    head by their witness. A verifier on first contact accepts it. So
-    does a verifier that has verified nothing past the entry where
-    their chain leaves the real one. It stores their head and their
-    tip, and from then on it refuses the group's real log (§10). A
-    bundle that carries both entries at the sequence where the two
-    chains part is the freeze instead (§14.1).
-- **A's and B's old keys with X.** They need no witness. X is the prior
-  policy's `exit` at every sequence here, so they can approve a
-  witness-only replacement at any sequence from 1 to 4 and settle it
-  with an exit receipt (§9.4). Beside the group's own entry at that
-  sequence it is the freeze. It also names a witness of their choosing,
-  and that witness settles the rest of another chain, which is the
-  fork. It is not the stop: an exit receipt does not establish an
-  unreadable entry (§15). If a later policy entry names another exit
-  key, X keeps this power for the sequences up to and including that
-  entry.
+Take a verifier that has verified the log to 5, so its stored tip is at
+5.
+
+- **W alone.** W can still sign a head over the state at 0 or 1, and a
+  receipt, with any time, on any approved entry at 1 or 2 that was left
+  unsettled. The head is never current for this verifier. With the
+  whole log it is a head over an earlier entry and authorizes nothing
+  (§10). With a bundle that ends at 0 or 1, the bundle lacks the tip
+  and is refused. The receipt makes a rival at 1 or 2. W is not the
+  witness in the end state, so the rival is retired evidence.
+- **A's and B's old keys with W.** They can sign and settle a second
+  entry at 1 or 2, of a kind v1 knows or of one it does not. As a rival
+  beside the group's log it is retired evidence twice over: W is not in
+  office at 5, and A and B are not members at 5. Their own chain from
+  sequence 1 lacks the tip and is refused.
+- **A's and B's old keys with X.** X is still the exit key at 5, so the
+  first part of the second check holds for a witness-only replacement
+  they settle with an exit receipt at any sequence from 1 to 4. The
+  second part fails. `2 of owner` needs two live approvals, and neither
+  A nor B is a member at 5. The rival is retired evidence. Had only A
+  been dropped, B's approval would be live and one live approval would
+  still not meet the rule.
+- **Any of these in a shorter bundle.** A bundle that ends at 1, with
+  the second entry as a rival, has an end state in which W, A, and B
+  are all in office. Its chain lacks the tip, so it shows no finding,
+  and it is refused for the tip.
+
+Now take a verifier whose stored tip is at 1, or one with no record.
+It has not verified the replacement of any of these keys, and to it
+they are in office.
+
+- *Freeze.* Given the log to 1 with the second entry as a rival beside
+  the entry at 1, it stores a conflict. A freeze is permanent for the
+  verifier that stores it (§9.3).
+- *Stop.* Given an established entry of a kind no v1 verifier
+  implements, made the same way, it stores unsupported at that sequence
+  and reports that for the group from then on (§15).
+- *Fork.* Given their own chain from sequence 1, under a witness of
+  their choosing and with a fresh head by it, it accepts. It stores
+  their head and their tip, and from then on it refuses the group's
+  real log (§10).
+- *Hide.* Given the log to 1 with a fresh head by W, it accepts, and
+  sees none of what came after.
 
 None of these needs a current member or the current witness. The `exp`
 of such an entry and the time on its receipt are whatever the signers
 write, so expiry (§8.6) limits none of it.
 
-A verifier could ignore a rival below its stored tip. That would keep a
-verifier that is in step with the group running against the freeze and
-the stop. v1 does not do it. The same rule would hide a real
-equivocation by a witness, and a verifier that has seen two settlement
-records at one sequence cannot tell which branch is the honest one. v1
-stops on the evidence. What lets a verifier choose is the anchor
-(§9.5).
+**What the rule costs.**
 
-What limits this in v1:
+- *A real equivocation can go unseen.* A witness that settles two
+  entries at one sequence does it with a key that is in office. A
+  verifier shown both before that witness is replaced stores the
+  conflict. A verifier that first verifies a chain on which the witness
+  has been replaced, and is shown the other entry afterwards, ignores
+  it. So does one on whose chain the approving members were since
+  dropped or re-keyed. Two verifiers can then stand differently, one
+  frozen and one following a chain, and v1 has no way to tell them.
+- *The rule serves whichever chain a verifier is on.* A verifier that
+  was led onto another chain while it was behind reads the end state
+  from that chain. When that chain drops the group's real members or
+  replaces its witness, the group's real entry at the sequence where
+  the two part is retired evidence to that verifier, and showing it
+  does not freeze the verifier. The group's real log is refused by it
+  for the tip. That refusal is what a caller sees.
+- *A stored finding stays.* The rule works forward for each verifier. A
+  conflict or an unsupported sequence that a verifier stored before it
+  verified a replacement is not lifted by the replacement (§9.3, §15).
+
+**What limits the rest in v1.**
 
 - An honest witness never signs a second receipt at a sequence, in
   office or after it is replaced (§9). The freeze, the stop, and the
   fork by way of W need W's key in dishonest hands: a dishonest
-  operator, or a thief. The freeze and the fork by way of X need X in
-  the same hands as A's and B's old keys.
+  operator, or a thief. By way of X they need X in the same hands as
+  the members' old keys.
 - A past quorum's keys alone settle nothing.
 - A verifier keeps the highest head it has accepted and the tip of the
-  longest chain it has verified, and never goes back (§10). Once it has
-  verified the real log past the point where the old prefix ends or the
-  fork starts, it refuses the old prefix, whatever head comes with it,
-  and it refuses the fork. It does not refuse the freeze or the stop. A
-  second settlement record or an established unreadable entry counts at
-  any sequence, however far behind the tip. It is merged into the
-  record before the tip is checked, so the tip cannot refuse the bundle
-  that shows it (§14.1).
-- A valid chain that extends another is the more current of the two. A
-  verifier that has verified the longer refuses the shorter from then
-  on, with or without a head (§10). A chain that runs past a witness
-  replacement proves the old witness is retired, because the
-  replacement entry is itself settled.
+  longest chain it has verified, and never goes back (§10). A verifier
+  that stays in step with a group is behind for a short time only.
+- A verifier need not start from nothing. A caller that has learned a
+  sequence and an entry hash of the group from a source it trusts, for
+  example when a relying party was bound to the group, may start the
+  verifier with a record that holds that tip and nothing else. The
+  verifier then refuses every chain that lacks that entry and takes
+  findings only from chains that have it. How the caller learns the tip
+  is outside this standard.
 - A verifier meeting a group for the first time should fetch from more
   than one place.
 
-These reduce the exposure. They do not remove it. A verifier on first
-contact, shown only a valid bundle that ends before a witness
-replacement, with a fresh head by the witness named there, accepts it.
-The rest of the exposure lasts for as long as the keys of any past
-quorum and the witness key or exit key of the same sequence can come
-into the same hands, and no later entry changes that. Removing it needs
-a place every verifier can check (§9.5).
+These reduce the exposure of a verifier that is behind or on first
+contact. They do not remove it. Removing it needs a place every
+verifier can check (§9.5).
+
+Advice to owners, on a key that is lost, copied, or no longer trusted:
+replace it, and get the entry that replaces it to the group's relying
+parties. A member key is replaced by re-keying the seat (§8.7). A
+witness key is replaced by a `group.policy` entry, through the exit
+path when the witness will not settle its own replacement (§9.4). An
+exit key is replaced by a `group.policy` entry that names another. The
+replacement protects a verifier from the moment that verifier verifies
+it, and not before.
 
 Advice to witness operators, to members, and to the holders of an exit
 key: a witness that has been replaced destroys its key, a member whose
 key has been rotated out destroys the old key, and the holders of an
 exit key that has been replaced destroy it. A destroyed key cannot be
-stolen or misused later. The advice is worth only this much: it helps
-where the old key is in fact destroyed, every copy of it, and nobody
-can verify that. A verifier cannot check it, and no statement in this
-standard rests on it.
+used against a verifier that is behind. The advice helps where every
+copy of the old key is in fact destroyed, and nobody can verify that.
+No statement in this standard rests on it.
 
 Advice to owners: a witness that is replaced through the exit path
 (§9.4) takes no part in its own replacement and may not know of it. It
@@ -1016,10 +1097,12 @@ where you can.
 ### 9.3 Freeze
 
 Two settlement records for different entries at one sequence freeze the
-group at the predecessor, whichever keys signed the receipts, and
-however long after that sequence the second one was made (§9.2). In v1
-a freeze is permanent. No later entry, receipt, or witness replacement
-clears it.
+group at the predecessor, whichever admissible keys signed the
+receipts. A second record that is retired evidence to a verifier is not
+one for that verifier (§9.2). In v1 a freeze is permanent for a
+verifier that has stored it. No later entry, receipt, or witness
+replacement clears it. That includes a replacement that would have
+retired one of the two records, had the verifier verified it first.
 
 - A verifier that has verified both records stores the conflict (the
   XID, the sequence, both entry hashes) as durably as its highest head.
@@ -1044,11 +1127,13 @@ clears it.
 A hosted witness acting alone can therefore end a group in one case:
 the owners have left an approved entry unsettled at a sequence and then
 approve a different one there. The witness of that sequence can settle
-the first one at any later time, including after the group has replaced
-it. It still cannot capture the group alone. A witness key together
-with the keys of a quorum of an earlier sequence can end a group in
-more cases, and can show a verifier on first contact another chain
-(§9.2).
+the first one at any later time. Once the group has replaced that
+witness, the late receipt is retired evidence to every verifier that
+has verified the replacement, and it freezes only a verifier that has
+not (§9.2). A witness still cannot capture the group alone. A witness
+key together with the keys of a quorum of an earlier sequence can do
+more to a verifier that is behind or on first contact, and can show it
+another chain (§9.2).
 
 ### 9.4 Exit witness
 
@@ -1074,36 +1159,53 @@ key cannot order roster, rule, or grant entries. After a witness
 replacement settles, heads for that entry and for later ones are signed
 by the new witness.
 
-The guarantee is conditional. The exit works when the witness refuses
-and no other approved entry is outstanding at that sequence. If the
-owners approved an ordinary entry there earlier and it was never
-settled, a dishonest witness can settle that entry while the exit key
-settles the replacement, and the group freezes. Waiting for the earlier
-entry to expire does not help, because the witness can backdate.
+The guarantee is conditional. The exit works for every verifier when
+the witness refuses and no other approved entry is outstanding at that
+sequence. If the owners approved an ordinary entry there earlier and it
+was never settled, a dishonest witness can settle that entry while the
+exit key settles the replacement. Which of the two a verifier follows
+depends on which it verifies first.
 
-The condition does not lapse once the exit has settled. The witness
-that was replaced stays admissible at that sequence and at every
-earlier one where it was the witness. A second entry there, approved at
-any later time by keys that met its rule in the roster of that
-sequence, freezes the group if the replaced witness settles it (§9.2).
+- A verifier that verifies the exit entry first follows it. The chain
+  it follows has replaced the witness, so the witness's receipt on the
+  other entry is retired evidence and is ignored (§9.2).
+- A verifier that is given the witness's entry first follows that one,
+  and refuses the group's log for the tip. Shown the exit entry as a
+  rival on its own chain, it freezes: the exit key is still in office
+  there, and the owners' approvals are live.
+
+Waiting for the earlier entry to expire does not help, because the
+witness can backdate. So owners get an exit entry to the group's
+relying parties quickly.
+
+After the exit has settled, the replaced witness can still sign
+receipts at that sequence and at every earlier one where it was the
+witness. They are retired evidence to a verifier that has verified the
+exit entry, and they count for a verifier that has not (§9.2).
 
 Two different witness replacements at one sequence, each with an exit
-receipt, are also two settlement records and freeze the group. When the
+receipt, are also two settlement records and freeze the group. An exit
+leaves the exit key in office, so neither retires the other. When the
 exit key and the approving keys are held by the owners of the day, that
 is the owners' own fault. When they are an exit key and member keys
-that have left the owners' hands, it is the case of §9.2.
+that have left the owners' hands, it is the case of §9.2, and the
+group's answer is to name another exit key and re-key those members.
 
 Note. The exit key is one key in v1, and this standard does not say
 how the owners hold or share it. Replacing it is an ordinary
 `group.policy` entry, settled by the witness in office. The exit path
-cannot replace it. A replaced exit key stays admissible for the
-sequences up to and including its replacement (§9.2). A person who has
-left the group and still holds the exit key can settle only a witness
-replacement that the `policy` rule approved. The rule is the one in
-force before that entry, at whichever sequence the entry is made, and
-keys that met it then can approve at any later time. With such keys the
-holder of the exit key can freeze the group or start another chain
-under a witness of their choosing (§9.2).
+cannot replace it. A replaced exit key settles nothing that counts for
+a verifier that has verified its replacement (§9.2). A person who has
+left the group and still holds the exit key in office can settle only a
+witness replacement that the `policy` rule approved. The rule is the
+one in force before that entry, at whichever sequence the entry is
+made, and keys that met it then can sign at any later time. Once enough
+of their members have been dropped or re-keyed, such an entry is
+retired evidence to a verifier that has verified those changes. To a
+verifier that has not, the holder of the exit key and those keys can
+freeze the group or start another chain under a witness of their
+choosing (§9.2). A group that cannot account for every copy of its exit
+key names another.
 
 Advice to tooling: say at founding that a group without `exit` depends
 on its witness to leave its witness. Show an owner any approved,
@@ -1129,7 +1231,8 @@ nobody. These are the requirements a later anchor profile has to meet:
   publishing every conflict: a second settled sibling can be withheld
   from any store. A profile that also wants conflicts published says
   how. With one answer per sequence, an entry made later at an old
-  sequence with replaced keys (§9.2) is not the authoritative one.
+  sequence with replaced keys (§9.2) is not the authoritative one, for
+  a verifier on first contact as for any other.
 - **Its own assumptions.** Which store, who runs it, how its answers
   are verified, and what happens when it is unavailable are all
   unspecified here. An anchor moves trust. It does not remove it.
@@ -1201,11 +1304,11 @@ head = Ed25519(
   a log ending in a revocation at sequence 2 has stored the tip at 2.
   It refuses the log that ends at 1, with no head or with a head over 1
   that the witness signed before the revocation settled.
-- The tip and the stored head refuse a bundle only when the record
-  holds no conflict and no unsupported sequence after the findings of
-  that bundle have been merged into it (§14.1). A bundle that shows a
-  second settlement record or an established unreadable entry is never
-  refused for the tip.
+- A bundle shows a finding only when its chain has the stored tip among
+  its settled entries (§9.2, §14.1). A bundle whose chain does not is
+  refused for the tip, whatever its rivals hold, unless the record
+  already holds a finding, which governs first. When the record holds a
+  head and no tip, the same goes for the entry of the stored head.
 - The tip is an entry hash. It is compared with the hashes of a
   bundle's entries and is never itself one of the two records of a
   conflict (§14.1).
@@ -1223,10 +1326,10 @@ head = Ed25519(
 - A bundle whose head fails a check above is rejected: the head's
   signature, its time, the entry it names, or the nonce. The verifier
   does not set the head aside and accept the log without it.
-- Under a conflict or an unsupported finding, stored or found in the
-  bundle, neither the tip nor the head is checked. The finding governs
-  the verdict (§9.3, §15, §14.1), and the stored tip and head are left
-  as they were.
+- Under a conflict or an unsupported finding, stored or merged from the
+  bundle, the bundle is not refused for the tip and its head is not
+  checked. The finding governs the verdict (§9.3, §15, §14.1), and the
+  stored tip and head are left as they were.
 - A log that verifies without a head that meets the caller's freshness
   rule authorizes no new action.
 - A relying party that checks a grant in use requires a head no older
@@ -1408,12 +1511,14 @@ either competes with an entry of the chain at the same sequence or
 follows the last entry of the chain. Its sequence is its parent's plus
 one. A rival with no parent, or whose parent is not a settled entry of
 the chain, is ignored. Otherwise a verifier checks a rival exactly as
-it checks a chain entry, against the state at its parent. A rival that
-fails any check, or that is the chain's own entry at that sequence, is
-ignored. It does not reject the bundle.
+it checks a chain entry, against the state at its parent. A rival below
+the end of the chain is then checked a second time, against the state
+at the chain's last settled entry, and one that is retired evidence
+fails (§9.2). A rival that fails any check, or that is the chain's own
+entry at that sequence, is ignored. It does not reject the bundle.
 
-A rival that passes every check, its settlement record included, is a
-**settled rival**. What it shows depends on what the chain has at its
+A rival that passes every check, its settlement record and the second
+check included, is a **settled rival**. What it shows depends on what the chain has at its
 sequence.
 
 - **A settled entry.** The rival is a second settlement record there.
@@ -1440,16 +1545,25 @@ unreadable entry, the verifier reports unsupported there (§15), and a
 settled rival beside it does not make a conflict with it.
 
 An unreadable rival is not checked this way. It gets the four checks of
-§15. Its parent is any settled entry of the chain, the last one
-included. When it is established the verifier reports unsupported and
-stores it. When any of the four checks fails, the rival is ignored,
-like any other rival that fails a check. It does not reject the bundle,
-and nothing is stored.
+§15, and below the end of the chain the second check of §9.2 as well.
+Its parent is any settled entry of the chain, the last one included.
+When it is established the verifier reports unsupported and stores it.
+When any of the four checks fails, or it is retired evidence, the rival
+is ignored, like any other rival that fails a check. It does not reject
+the bundle, and nothing is stored.
+
+A conflict and an unsupported sequence are **findings**. A bundle shows
+a finding only when its chain has the verifier's stored tip among its
+settled entries (§9.2, §14.1). In a bundle whose chain does not, a
+settled rival beside a settled entry, two settled rivals at one
+sequence, and an established unreadable entry, in the chain or as a
+rival, show nothing and store nothing.
 
 A bundle may show several of these at once, and the stored record may
-already hold a finding. §14.1 gives the order: every finding of the
-bundle is merged into the record first, a stored or merged finding is
-the verdict, and only a bundle and a record with no finding reach the
+already hold a finding. §14.1 gives the order: a bundle whose chain
+lacks the stored tip shows no finding, every finding of any other
+bundle is merged into the record, a stored or merged finding is the
+verdict, and only a bundle and a record with no finding reach the
 rejection for a settled rival beside a pending entry, the tip, and the
 head.
 
@@ -1586,7 +1700,8 @@ The walk stops at the first pending entry, and the entries after it are
 not read.
 
 Then, for the bundle, the verifier follows the order of §14.1: the
-rivals, the stored record, the tip, and the head. A grant body, when
+rivals, which evidence counts, the stored record, the tip, and the
+head. A grant body, when
 given, is checked only when the verdict is accept, against the state at
 the head (§11). Under any other verdict no grant is live.
 
@@ -1601,21 +1716,35 @@ record give the same verdict and store the same record.
 
 1. **The bytes.** A bundle that is over the cap, is not canonical
    dCBOR, or is not the shape of §13 shows nothing. The verifier goes
-   to step 4 with the record as it was. If step 4 gives no verdict, the
+   to step 5 with the record as it was. If step 5 gives no verdict, the
    bundle is rejected for what was wrong with its bytes
    (`bundle-too-large`, `bundle-encoding`, `bundle-shape`).
 2. **The chain and the rivals.** The verifier walks `entries` from
    sequence 0 and takes each entry through the eight steps above, or
    through the four checks of §15. The walk stops at the first entry
-   that is rejected, that is pending, or that is unreadable and
-   established, and no entry after that one is read. Every rival is
+   that is rejected, that is pending, or that is unreadable and passes
+   the four checks, and no entry after that one is read. Every rival is
    checked against the settled entries the walk reached (§13). The
    stored record is not consulted in this step. If the walk stopped at
    a rejected entry, the bundle shows nothing, whatever its rivals
-   hold: the verifier goes to step 4 with the record as it was, and if
-   step 4 gives no verdict, the bundle is rejected for that entry's
+   hold: the verifier goes to step 5 with the record as it was, and if
+   step 5 gives no verdict, the bundle is rejected for that entry's
    reason, at its sequence.
-3. **Merge the findings.** A bundle can show two kinds of finding. Both
+3. **Which evidence counts.** Two tests decide what the bundle may
+   show (§9.2).
+   - *The chain reaches the record.* When the record holds a tip, the
+     tip entry is one of the chain's settled entries, at the tip's
+     sequence. When the record holds a head and no tip, the entry of
+     the stored head is. A record that holds neither is reached by
+     every chain. A tip that the bundle carries only as a rival is not
+     reached. A bundle whose chain does not reach the record shows no
+     finding: step 4 takes no conflict and no unsupported sequence from
+     it, from its rivals or from an unreadable entry of its chain. Its
+     rivals still count for steps 6 and 7.
+   - *The second check.* In a bundle whose chain reaches the record,
+     each rival below the end of the chain is checked against the end
+     state, and one that is retired evidence is ignored (§9.2).
+4. **Merge the findings.** A bundle can show two kinds of finding. Both
    are merged into the record before any later step can refuse the
    bundle.
    - A **conflict**: two settled entries with one parent, both carried
@@ -1624,11 +1753,10 @@ record give the same verdict and store the same record.
      (§13). When the bundle shows conflicts at several sequences, its
      finding is the one at the lowest. When it shows more than two
      settled entries at that sequence, the pair is the two with the
-     lowest entry hashes, compared as bytes, so the order of `rival` does
-     not choose. The
-     finding is stored when the record holds no conflict. It replaces
-     the stored conflict only when its sequence is lower. Otherwise the
-     stored pair is kept.
+     lowest entry hashes, compared as bytes, so the order of `rival`
+     does not choose. The finding is stored when the record holds no
+     conflict. It replaces the stored conflict only when its sequence
+     is lower. Otherwise the stored pair is kept.
    - An **unsupported sequence**: the sequence of an established
      unreadable entry, in the chain or as a rival (§15). When the
      bundle shows several, its finding is the lowest. It is stored when
@@ -1641,30 +1769,38 @@ record give the same verdict and store the same record.
      them is in the chain. Two settled entries at that sequence are
      still a conflict with each other, and it is merged like any
      other.
-4. **A finding governs.** If the record now holds a conflict or an
+5. **A finding governs.** If the record now holds a conflict or an
    unsupported sequence, that finding is the verdict: conflict (§9.3),
    or reject with `unsupported` (§15). If it holds both, the one at the
    lower sequence is the verdict, and at one sequence unsupported is.
-   No later step runs. The tip and the head are not checked, so neither
-   can refuse the bundle and discard what step 3 merged, and the stored
-   tip and head are left as they were. This holds for every input,
-   bytes that are over the cap or are not a bundle included.
-5. **A settled rival beside a pending entry.** The bundle is rejected
+   No later step runs. The bundle is not refused for the tip, its head
+   is not checked, and the stored tip and head are left as they were.
+   This holds for every input, bytes that are over the cap or are not a
+   bundle included.
+6. **A settled rival beside a pending entry.** The bundle is rejected
    (`sibling-settled`, §13).
-6. **The stored tip.** When the record holds a tip, the bundle has the
+7. **The stored tip.** When the record holds a tip, the bundle has the
    tip entry at the tip's sequence, among the settled entries of its
    chain or as the rival that extends the chain (§10). A bundle that
-   does not is rejected (`tip-rollback`). When the record holds no tip
-   and holds a head, the log extends that head, and a log that does not
-   is rejected (`head-rollback`).
-7. **The bundle's head.** It is checked as §10 says. A head that fails
+   does not is rejected (`tip-rollback`). A rival extends the chain
+   only when the chain has no entry at the rival's sequence (§13). So a
+   bundle whose walk stopped at an unreadable entry, and whose chain
+   did not reach the tip at step 3, is rejected here. When the record
+   holds no tip and holds a head, the log extends that head, and a log
+   that does not is rejected (`head-rollback`).
+8. **The bundle's head.** It is checked as §10 says. A head that fails
    rejects the bundle.
-8. **The verdict.** Accept when the walk ended with every entry
+9. **The verdict.** Accept when the walk ended with every entry
    settled. Pending when it stopped at a pending entry. The head and
    the tip are stored when they are higher (§10). A grant body is
    checked only under accept (§11).
 
-A rejection at step 1, 2, 5, 6, or 7 leaves the record as it was.
+A rejection at step 1, 2, 6, 7, or 8 leaves the record as it was.
+
+A bundle that reaches step 9 has a walk that ended with every entry
+settled or stopped at a pending entry. A walk that stopped at an
+unreadable entry either made a finding at step 4, which step 5 reports,
+or belongs to a bundle that step 7 rejects.
 
 **What a conflict is made from.** Both records of a conflict are
 entries in the bundle in hand. The verifier checks the bytes, the
@@ -1675,29 +1811,39 @@ before its own. So a verifier never makes a conflict out of the stored
 tip and one entry of a bundle.
 
 Take a verifier that accepted entries 0 to 1 with a settled rival R at
-sequence 2, and so stored the tip at 2 (§13). It is then given entries
-0 to 2, where the entry at 2 is a different settled entry E.
+sequence 2, and so stored the tip at 2 (§13). A second settled entry E
+exists at sequence 2.
 
-- When the bundle also carries R as a rival, R and E are two settled
-  entries whose parent is the entry at 1. That is a conflict at step 3.
-  It is stored, it is the verdict at step 4, and step 6 is not reached.
-- When the bundle does not carry R, it shows one settlement record and
-  no finding. At step 6 it does not have the tip entry, and it is
-  rejected (`tip-rollback`). Nothing is stored. The verifier can tell
-  that it has verified two chains and that they part at or before
-  sequence 2. From a hash it cannot tell at which sequence, or name the
-  other entry there, and a conflict records both.
+- It is given entries 0 to 2 with E at 2. The chain does not reach the
+  record: the entry at the tip's sequence is E and the tip is R. The
+  bundle shows no finding, with R as a rival or without it, and at step
+  7 it is rejected (`tip-rollback`). Nothing is stored.
+- It is given entries 0 to 2 with R at 2, and E as a rival. The chain
+  reaches the record. E is below the end and gets the second check
+  against the state after R. When E passes, R and E are two settled
+  entries whose parent is the entry at 1. That is a conflict at step 4.
+  It is stored, and it is the verdict at step 5. When R replaced a key
+  that E needs, E is retired evidence, and the verdict is accept.
+- It is given entries 0 to 1 with R and E both as rivals. The chain
+  does not reach the record, because the tip is carried only as a
+  rival. The bundle shows no finding. At step 7 it has the tip as the
+  rival that extends the chain, and the verdict is accept, with a head
+  that is not current. A verifier with no record, given the same
+  bundle, stores a conflict at 2.
 
-The same holds wherever the second entry sits and however far back the
-two chains part. The bundle that stores the conflict carries, as a
-rival, the other chain's entry at the sequence where the two part. A
-verifier that is shown the two records only in separate bundles does
-not freeze. It keeps to the chain of its tip and refuses the other
-(§9.3).
+From a hash the verifier cannot tell at which sequence two chains part,
+or name the other entry there, and a conflict records both. So the same
+holds wherever the second entry sits and however far back the two
+chains part. The bundle that stores a conflict is built on the chain of
+the verifier's tip and carries, as a rival, the other chain's entry at
+the sequence where the two part. A verifier that is shown the two
+records only in separate bundles does not freeze. It keeps to the chain
+of its tip and refuses the other (§9.3).
 
-Advice to callers: keep the bundle a tip came from. A caller that is
-refused for the tip and still has that bundle can build the one that
-shows both entries.
+Advice to callers: keep the bundle a tip came from. A caller that
+wants to show a verifier a second record, or an unreadable entry
+beside its chain, builds the bundle on that chain and adds the other
+entry as a rival.
 
 ---
 
@@ -1801,13 +1947,21 @@ entry. It does not read `exp`. It checks what it can:
 The four checks are taken in order, and the first that fails is the one
 reported.
 
-When all four hold, the entry is **established**. Keys that met the
-`policy` rule at that sequence, and the witness key of that sequence,
-have signed an entry this verifier cannot read. When they are the
-group's root and witness of the day, the group has moved past what this
-verifier can read. They may instead be replaced keys, used later on an
-old sequence (§9.2). A verifier cannot tell the two apart, and it stops
-in both cases.
+Two more conditions come from §9.2. An unreadable rival below the end
+of the chain gets the second check, and one that is retired evidence is
+ignored. And an unreadable entry, in the chain or as a rival, makes no
+finding in a bundle whose chain lacks the verifier's stored tip
+(§14.1).
+
+When all four checks hold and neither condition rules the entry out, it
+is **established**. Keys that met the `policy` rule at that sequence,
+and the witness key of that sequence, have signed an entry this
+verifier cannot read, and on the chain the verifier has verified those
+keys are still in office. The group has moved past what this verifier
+can read. For a verifier on first contact, or one that is behind, they
+may instead be replaced keys whose replacement the verifier has not
+verified (§9.2). It cannot tell the two apart, and it stops in both
+cases.
 
 - The verifier stops at the predecessor. It may report the earlier
   state as history. It does not skip ahead.
@@ -1827,8 +1981,11 @@ the rival is ignored, and the bundle is judged without it (§13).
 Nothing is stored, and the verdict says nothing about the group. Without this, anyone who could hand a verifier a
 bundle could stop that verifier for the group with a made-up entry.
 With it, stopping a verifier takes keys that meet the `policy` rule at
-some sequence of the log and the witness key of that sequence. Those
-need not be keys the group still uses (§9.2).
+some sequence of the log and the witness key of that sequence. Against
+a verifier that has verified the log past the replacement of those
+keys, they must be keys still in office at the end of its chain. Against
+a verifier that is behind or on first contact, they need not be keys
+the group still uses (§9.2).
 
 Note. A later version that adds a kind approved under a lesser rule
 than `policy` does not stop a v1 verifier for good. That verifier
@@ -1867,12 +2024,12 @@ core text must change before core relies on this standard.
 |---|---|
 | Explicit selectable governance | Implemented. The policy names four mechanism slots, unknown values fail closed, and the founding entry is the signed bootstrap. |
 | Exact transition authorization | Implemented. A signature covers the kind, the group XID, the sequence, the parent, the action, and the resulting state digest. Distinct principals are counted under the prior policy. |
-| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key is retired. The outgoing keys keep their power over the sequences before the handoff (§9.2): alone they settle nothing, and with the witness key or the exit key of that time they can freeze the group or show a verifier on first contact another chain, and with the witness key they can stop v1 verifiers. |
+| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing keys are retired for each verifier when it verifies the handoff: what they sign afterwards at an earlier sequence is ignored (§9.2). A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
 | Optional predeclared recovery | Restricted. The only predeclared path is the exit key, and it replaces the witness and nothing else. Lost authority leaves governance unavailable, as the requirement allows. |
 | Conflict and settlement semantics | Implemented by `witness-v1`. |
 | Stable collective XID | Core amendment. The XID comes from the founding entry, and v1 binds no keyspace. |
-| Governed collective action and identity control | Restricted to delegation. No group signing or authentication. Disclosure the requirement asks for: no party holds a whole secret, and ordering relies on one operator at a time, and on every replaced operator's key for the sequences up to its replacement (§9.2). |
-| Registry authority is independent of discovery | No Registry. The statement it requires: the ordering authority of `witness-v1` at a sequence is a single operator, the witness named before that sequence, and that key keeps the authority there after the group replaces it (§9.2). |
+| Governed collective action and identity control | Restricted to delegation. No group signing or authentication. Disclosure the requirement asks for: no party holds a whole secret, and ordering relies on one operator at a time. A replaced operator's key is still trusted by a verifier that has not verified its replacement, and by no other (§9.2). |
+| Registry authority is independent of discovery | No Registry. The statement it requires: the ordering authority of `witness-v1` at a sequence is a single operator, the witness named before that sequence. A verifier that has verified the replacement of that key no longer takes its word beside the chain (§9.2). |
 | Version cut rejects legacy administering | Deferred. No keyspace v1 log is migrated here. |
 | Collective control evidence | Core amendment. There is no identity document, binding proof, or keyspace checkpoint. The evidence is the XID, the log, and a head. |
 | Handoff phases are independently abortable | Restricted. v1 has no secret and no control key to put into effect, so the four phases are: prepare is the unsigned entry, authorize is its signatures, effect is empty, and activate is settlement. An entry is abandoned before activation by letting it expire. Core amendment to admit this restricted profile. |
@@ -1880,7 +2037,7 @@ core text must change before core relies on this standard.
 | Adapter evidence is one transition | Implemented. Four verdicts, stated maxima, and every receipt and head commits to one entry hash. |
 | Freshness witness for new authority | Restricted. v1 offers no group signing, authentication, identity control, or secret release. A grant's holder acts in its own name under the staleness bound the grant declares. A durable installation needs an action-bound, ordered consume, which this standard does not define. Core amendment to say that delegated use under a declared bound is outside "new authority". |
 | Pre-activation effects are not current | Nothing is staged in v1. A pending entry has no effect on the state. A verdict of pending makes no grant live (§11). |
-| Migration finality is the outgoing descriptor | A witness replacement is settled by the outgoing witness. The exit path is the exceptional recovery the predecessor policy already authorized. No incoming-readiness evidence is asked of the new witness, which is a restriction: a group can name a witness that never answers. It then leaves by the exit key, if one is configured and usable and no competing entry is outstanding. The outgoing witness key stays admissible for the sequences up to and including its replacement (§9.2). |
+| Migration finality is the outgoing descriptor | A witness replacement is settled by the outgoing witness. The exit path is the exceptional recovery the predecessor policy already authorized. No incoming-readiness evidence is asked of the new witness, which is a restriction: a group can name a witness that never answers. It then leaves by the exit key, if one is configured and usable and no competing entry is outstanding. The outgoing witness key is retired for a verifier once it has verified the replacement (§9.2). |
 
 Nothing downstream should rely on this standard for collective control
 of an identity document until the four core amendments land: "Stable
@@ -1903,8 +2060,10 @@ keyspace lineage is kept.
 It does not remove every rival chain. The keys that met the `policy`
 rule in the founding roster, with the founding witness key or the
 founding exit key, can at any later time settle a second entry at
-sequence 1 and build another chain from it (§9.2). That takes two kinds
-of key where the inception key was one. A founder who also holds the
+sequence 1 and build another chain from it. A verifier that has
+verified the group's log past the replacement of those keys ignores the
+entry and refuses the chain. A verifier on first contact does not
+(§9.2). That takes two kinds of key where the inception key was one. A founder who also holds the
 founding witness key or the founding exit key has both.
 
 ---
@@ -1960,8 +2119,8 @@ The stored record is the dCBOR map `{"v": 1, ? "head": {"seq": uint,
 uint}`, with `entries` ascending. `tip.entry` is the entry hash of the tip
 (§10), 32 bytes. `conflict` and `unsupported` may both be present. §14.1
 says which of them is the verdict, when a new finding replaces a stored
-one, and that a finding is merged before the tip or the head can refuse
-the bundle. In a case of several steps, the record one step stores is
+one, and that a bundle shows a finding only when its chain has the
+stored tip. In a case of several steps, the record one step stores is
 the next step's `stored`. Reasons, causes, and grant refusals are named by
 the strings of §17.1. A verifier reports the first step that fails, and
 this standard does not fix which rule is reported when one step breaks
@@ -2015,7 +2174,7 @@ sequence in `intermediate`.
 | `exit-receipt` | A witness-only replacement settled by the exit key. Accepted, and later heads are by the new witness. |
 | `exit-not-admissible` | An exit receipt on a roster entry, on a replacement that also changes a rule, on a replacement that drops a standing grant, and on the founding entry. Pending, and the founding entry is pending with no state. An exit receipt on a witness-only replacement whose prior policy has no `exit` key. Pending. |
 | `exit-is-witness` | A policy whose exit key is its witness key. Rejected. |
-| `exit-conflict` | An exit races a settled ordinary entry. Two exits. Conflict. |
+| `exit-conflict` | The chain's entry at a sequence is an ordinary entry settled by the witness, and a witness-only replacement with an exit receipt is a rival there. Conflict. The same two entries the other way: the exit entry in the chain, and the ordinary entry, settled by the witness the exit replaced, as a rival. Retired evidence: accept, and nothing is stored. Two exits at one sequence. Conflict. |
 | `witness-is-member-key` | A policy whose witness key is a member key. Rejected. |
 | `head` | Transcript bytes and a valid head. |
 | `head-rollback` | A stored head at 9 and a stored tip at 9, a log ending at 7. Refused for the tip. A stored record with a head at 9 and no tip, a log ending at 7. Refused for the head. |
@@ -2026,7 +2185,7 @@ sequence in `intermediate`.
 | `head-old-still-stored` | A verified head at 9 that is too old to authorize, then a log ending at 7. Refused. |
 | `head-retired-witness` | A head by a replaced witness over the old prefix, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused. |
 | `chain-longer-wins` | Two valid chains, one extending the other. The longer is used. After the longer has been verified, the shorter is refused, with a head and with none. |
-| `tip-stored` | A revocation at 2 verified with a head over 1, so the stored head is at 1 and the stored tip at 2. Then the log ending at 1 with the same head. Refused, and the grant is not live. A longer log verified with no head, then the shorter. Refused. A pending entry at 3 stores the tip at 2. A rejected bundle leaves the tip as it was. |
+| `tip-stored` | A revocation at 2 verified with a head over 1, so the stored head is at 1 and the stored tip at 2. Then the log ending at 1 with the same head. Refused, and the grant is not live. A longer log verified with no head, then the shorter. Refused. A pending entry at 3 stores the tip at 2. A rejected bundle leaves the tip as it was. A record given by the caller that holds a tip and nothing else: the log that has that entry is accepted, and a valid chain that lacks it is refused. |
 | `grant-live` | Body, digest, window, and head age all good. |
 | `grant-refused` | Altered body, another group's XID, outside the window, head too old, shape broken, an extra top-level key, a non-canonical body. |
 | `grant-head-age-limit` | Computed age 60 passes `head_age` 60. Age 61 fails. |
@@ -2043,17 +2202,19 @@ sequence in `intermediate`.
 | `unreadable-rival` | An established unreadable entry as a rival beside a readable settled entry at the same sequence. Unsupported, stored, in both delivery orders. It is not ignored as a failed rival and is not a conflict. An unreadable rival that is not established, for want of a witness receipt and for want of approvals. Ignored: accept, and nothing is stored. |
 | `unreadable-policy` | A policy entry with an unknown `settle` value and an undefined key. Unreadable, not malformed. An unknown `visibility` likewise. A `mech` with a fifth slot, with a slot left out, with a key that is not text, and one that is not a map. Each unreadable. An unknown `visibility` with `mech` absent. Unreadable. A key that is not text in the body beside an unknown `settle` value. Unreadable. `mech` absent with `visibility` `public`, `visibility` absent with the v1 `mech`, and `policy` absent. Each malformed: rejected, nothing stored. |
 | `anchor-adoption` | An established policy entry at sequence 5 with another `anchor` value. Stops at 4, stored, nothing authorized. |
-| `limits` | 65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 16 roles, accepted, and with 17, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that. |
+| `limits` | 65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 64 roles, accepted, and with 65, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that. |
 | `bundle-gap` | Entries 0, 1, 3. Rejected. |
 | `rival-ignored` | A rival whose receipt is by another key. The chain is reported as without it. A rival whose parent is not an entry of the chain, and a rival with no parent. Ignored. |
 | `rival-extends` | Entries 0 to 1 with a fresh head over 1, and as a rival the settled revocation at 2. Accept at 1, the head is not current, the grant is not live, and the tip is stored at 2. The same bundle again gives the same result. The bundle without the rival is then refused. An established unreadable entry at 2 as the rival. Unsupported, stored. |
 | `rival-two-settled` | The chain's entry at 1 pending, and two different settled rivals at 1. Conflict, stored. Two different settled rivals at the sequence after the last entry. Conflict, stored, state at the last entry. |
 | `grant-pending` | An entry pending at 3, a grant standing at 2, a fresh head over 2. Pending, the head is not current, and the grant is not live. The bundle that ends at 2 with the same head. Accept, and the grant is live. |
-| `replaced-keys` | The example of §9.2. A second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival against a stored head and tip at 5. Conflict at 1, stored. An unknown-kind entry made the same way. Unsupported at 1, stored. A witness-only replacement at 1 with a receipt by the exit key of that time. Conflict at 1. Their own chain from sequence 1 with a fresh head, on first contact. Accept, and the real log is then refused. The same chain against a stored tip at 5. Refused. The second entry with no receipt. Ignored. |
-| `tip-then-conflict` | Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Conflict at 2, stored, and not refused for the tip. The same second bundle without R. Refused for the tip, and nothing is stored. Entries 0 to 1 with R and E both as rivals. Conflict at 2, stored. |
+| `replaced-keys` | The example of §9.2. Against a stored head and tip at 5, with the log to 5: a second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival. Retired evidence: accept at 5, and nothing is stored. An unknown-kind entry made the same way. The same. A witness-only replacement at 1 signed by the dropped owners' keys with a receipt by the exit key, which is still in office. Retired evidence, for the approvals. The second entry beside the log ending at 1, against the same record. Refused for the tip, and nothing is stored. Their own chain from sequence 1 against the same record. Refused. On first contact: the log ending at 1 with the second entry as a rival. Conflict at 1, stored, and the log to 5 given afterwards is still conflict. The unknown-kind entry the same way. Unsupported at 1, stored. Their own chain with a fresh head. Accept, and the real log is then refused. The second entry with no receipt. Ignored. |
+| `tip-then-conflict` | Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Refused for the tip, and nothing is stored. The same without R. Refused for the tip. Entries 0 to 2 with R at 2, and E as a rival. Conflict at 2, stored. Entries 0 to 1 with R and E both as rivals, against the stored tip at R. Accept at 1, the head is not current, and nothing is stored. The same bundle with no record. Conflict at 2, stored. |
 | `record-both-findings` | A stored record with a conflict at 3 and an unsupported sequence of 5. Conflict at 3. With a conflict at 5 and an unsupported sequence of 3. Unsupported at 3. With both at 4. Unsupported at 4. Each the same for a valid bundle, for bytes that are not a bundle, and for a bundle over the cap, and the record is stored unchanged. One bundle that shows a conflict at 2 and an established unreadable rival at 4. Both stored, and conflict at 2 is the verdict. |
 | `finding-replaces-lower` | A stored conflict at 4. A bundle that shows a conflict at 2. The stored pair is replaced, and conflict at 2 is the verdict. A bundle that shows a conflict at 6, and one that shows another pair at 4. The stored pair is kept. A stored unsupported sequence of 4 and an established unreadable rival at 2. Replaced by 2. One at 6. Kept at 4. Three settled entries at one sequence in one bundle. The pair stored is the two lowest entry hashes, in either order of `rival`. |
-| `finding-before-tip` | A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry. Conflict at 2, stored, though the bundle lacks the tip. The same log with an established unreadable rival at 2. Unsupported at 2, stored. The first bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A log ending at 3 with no finding. Refused for the tip. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored. |
+| `finding-needs-tip` | A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry, signed by keys in office at 3. No finding: refused for the tip, and nothing is stored. The same log with an established unreadable rival at 2. Refused for the tip. A log whose entries 0 to 3 are settled and whose entry at 4 is unreadable and passes the four checks. Refused for the tip. The log to 5 with the settled rival at 2. Conflict at 2, stored. That bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A record with a head at 5 and no tip, and the log ending at 3 with the settled rival at 2. Refused for the head, and nothing is stored. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored. |
+| `retired-witness` | A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and nothing is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check. |
+| `retired-approvals` | Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
 
 ### 17.1 Names
@@ -2111,7 +2272,7 @@ only for a case whose first failing step breaks one rule (§14).
 | `key-non-canonical` | 32 bytes that decode to a point and are not its canonical encoding. | §2.1 |
 | `key-weak` | A point of small order. | §2.1 |
 | `limit-member-keys` | A member with more than 8 keys. | §5.4 |
-| `limit-member-roles` | A member with more than 16 roles. | §5.4 |
+| `limit-member-roles` | A member with more than 64 roles. | §5.4 |
 | `limit-members` | A roster of more than 256 members. | §5.4 |
 | `limit-founding-keys` | A founding roster of more than 64 keys. | §5.4 |
 | `limit-old-signatures` | More than 64 signatures by old keys. | §5.4 |

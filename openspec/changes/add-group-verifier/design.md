@@ -604,3 +604,68 @@ is unchanged when the caller gives no cap: the bundle is decoded before
 its shape is checked. With a cap it is refused before it is read. The
 doc comment on `Input::cap` says a caller sets one for any source it
 does not control. Time is signature verification and did not move.
+
+## Rulings, 2026-11-29
+
+The user did not accept A1 as written (`steer.md`) and decided on
+2026-11-29 that the standard gets a key-retirement rule. These two
+rulings replace A1 and change one number of A3. A2 and A4 to A10 stand.
+
+### R1. Key retirement (replaces A1, changes A2's order)
+
+Standard §9.2, §13, §14.1, §15.
+
+- **The second check.** A rival below the end of the chain (its
+  sequence is not past the chain's last settled entry) is checked
+  against the state at its parent, as before, and then against the end
+  state, the state at the chain's last settled entry. The key that
+  signed its receipt must be in office there (`policy.witness.key` for
+  a witness receipt, `policy.exit` for an exit receipt). Every rule it
+  had to meet must be met again counting only live approvals: the
+  member is a member in the end state, holds the key that signed, and
+  holds the rule's role. The rule's role and the number needed still
+  come from the state before the rival. A rival that fails either part
+  is retired evidence and is ignored. It applies to readable and
+  unreadable rivals alike.
+- **The tip comes first.** A bundle shows a finding only when its chain
+  has the stored tip among its settled entries (the stored head's
+  entry, for a record with a head and no tip). Otherwise step 4 takes
+  no conflict and no unsupported sequence from it. This reverses the
+  part of J1 that merged a bundle's findings before the tip was
+  checked. A stored finding still governs first, for every input.
+- **Why both.** The second check alone is defeated by a short bundle
+  that ends before the replacement, where the old keys are still in
+  office. The tip test alone does nothing against a rival carried
+  beside the whole log.
+- **What is given up.** Three things, stated in §9.2: a real
+  equivocation is not shown to a verifier whose chain has since
+  replaced the witness or the approvers; a verifier led onto another
+  chain is no longer frozen by the group's real entry when that chain
+  retires the group's keys; and a finding stored before the verifier
+  verified a replacement is not lifted.
+- **What is not changed.** A verifier on first contact, or behind the
+  replacement, is exposed as before. The standard now says a caller may
+  start a verifier with a record that holds only a tip it trusts. That
+  needs no code: the record shape already allows it.
+- **Rejected alternatives.** An exit receipt that beats a witness
+  receipt at the same sequence: keys of an old quorum with an exit key
+  still in office could then rewrite a past sequence. Letting a rival's
+  own effect retire the chain's entry: that is a fork-choice rule and
+  needs the anchor. Lifting a stored conflict on retirement: the record
+  holds two hashes and cannot be judged again without both entries.
+- No new name. Retired evidence is ignored like any failed rival. The
+  order of §14.1 has nine steps where it had eight.
+
+### R2. Roles per member (changes A3)
+
+A member holds at most 64 roles, where A3 said 16. The user,
+2026-11-29: "max 64 roles per user", with the limit there only to bound
+memory. No separate limit on a group's distinct roles: 256 members and
+the 65,536-byte entry bound them. `limit-member-roles` keeps its name.
+
+### Vectors that change
+
+`limits` (64 and 65 roles), `replaced-keys`, `tip-then-conflict`,
+`exit-conflict`, `tip-stored` (a record holding only a tip).
+`finding-before-tip` is replaced by `finding-needs-tip`. New:
+`retired-witness`, `retired-approvals`.
