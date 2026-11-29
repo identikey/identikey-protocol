@@ -1290,8 +1290,52 @@ lineage is kept.
 
 ## 17. Test-vector hooks
 
-Named slots. Filled byte fixtures are not owed by `add-governed-groups`.
-Each slot is one or more cases with an expected verdict.
+Every slot is filled. The vectors are in
+[`vectors/group-v1/`](vectors/group-v1/), one file per slot named
+`<slot>.json`, written from fixed seeds by the generator in
+[`crates/identikey-group`](../../crates/identikey-group)
+(`cargo run -p identikey-group --features scenarios --example
+group-vectors`). Each slot is one or more cases. A verifier that claims
+conformance gives the expected result for every case.
+
+A file is a JSON object with `format` (`identikey-group-v1-vectors/1`),
+`slot`, `covers` (the row below), `seeds`, and `cases`. Byte strings are
+lowercase hex. A key with seed `n` is the Ed25519 key whose RFC 8032 seed
+is 32 bytes each equal to `n`, and `seeds` names those the cases use. A
+case has a `name`, an optional `note`, `steps`, and for a byte-level slot
+`intermediate`: named values (core map, entry bytes, `entry_hash`, XID,
+`sign_digest`, signatures, assertion digests, signed entry bytes, state
+bytes and digest, receipt and head transcripts, grant preimage and digest)
+for finding where an implementation diverges. A step is one call of the
+verifier of §14:
+
+- `input`: `xid`; `bundle`, a `LogBundle` (§13); `stored`, the stored
+  record or null; `now`; `nonce`, or null when none was sent; `grant`, a
+  grant body or null.
+- `expect`: `verdict` is `accept`, `pending`, `conflict`, or `reject`.
+  Accept has `seq` and `entry_hash` of the last entry, `state_digest`, and
+  `head`. Pending has the `seq` of the entry without a settlement record,
+  its `cause`, the predecessor's `state_digest` (null when the founding
+  entry is pending), and `head`. Conflict has `seq`, the two `entries`
+  ascending, and the predecessor's `state_digest` (null when the bundle's
+  chain does not reach it). Reject has `seq` (null for a bundle or head
+  rejection), `reason`, and `state_digest`, which is the predecessor's
+  state for `unsupported` and otherwise null. `head` is null or `{seq,
+  entry_hash, time, age, current}`, `current` meaning over the last
+  settled entry. Then `grant`: null when no body was given, else `{live:
+  true, digest}` or `{live: false, reason}`. Then `stored`, the record
+  after the call.
+
+The stored record is the dCBOR map `{"v": 1, ? "head": {"seq": uint,
+"entry": bstr, "time": uint}, ? "conflict": {"seq": uint, "entries":
+[bstr, bstr]}, ? "unsupported": uint}`, with `entries` ascending. In a case
+of several steps, the record one step stores is the next step's `stored`.
+Reasons, causes, and grant refusals are named by the stable strings of the
+crate (`Reason::name`, `SettleFault::name`, `Refusal::name`). The order of
+checks within a step is not fixed by this standard, so each case carries
+one fault. A slot about replay alone, such as `replay-no-clock`, is
+published as `verify` calls over one bundle, with the state digest at each
+sequence in `intermediate`.
 
 | Slot | Covers |
 |---|---|
@@ -1370,8 +1414,6 @@ Each slot is one or more cases with an expected verdict.
 | `rival-ignored` | A rival whose receipt is by another key. The chain is reported as without it. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
 
-Suggested path when filled: `docs/standards/vectors/group-v1/`.
-
 ---
 
 ## 18. Out of scope
@@ -1387,7 +1429,6 @@ Suggested path when filled: `docs/standards/vectors/group-v1/`.
 - A registrar, HTTP routes, a CLI, and an approval ceremony
 - A group XID document. Whether an XID document can be projected for an
   XID with no inception key is not yet verified.
-- A verifier crate
 - Any key or signature algorithm other than Ed25519, including P-256
   for hardware-bound keys and ML-DSA. The `Key` form and the way a
   group adopts another algorithm are defined (§2.2). No mechanism that
