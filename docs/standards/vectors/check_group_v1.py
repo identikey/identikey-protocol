@@ -1032,7 +1032,8 @@ def second_check(r, end, named):
             return "the proposer no longer holds the actor key"
     # Consent (sec. 8.5) to a role gained in a group.roster entry. A member
     # that signed with an added key on its seat was dropped from r.consents
-    # in analyse (signatures by added keys are not looked at again). For
+    # in analyse (the consent test does not look at an added key again;
+    # part 4 below tests every added key on its own). For
     # the rest, one of the old keys that signed, that the entry left with
     # the member, must still be held by that member in the end state. The
     # member is not asked to hold the gained role at the end (the text asks
@@ -1046,11 +1047,11 @@ def second_check(r, end, named):
     # added key the chain names in no state is not tested. r.added_to is
     # empty for an unreadable rival (it has no added keys the verifier can
     # tell). The set is keys only; when and for whom a key was named is
-    # not used. Gap: the part's heading says "a key the chain has
-    # replaced", but its body tests every named key, so a key the chain
+    # not used. The test covers every named key, so a key the chain
     # names and never replaces (the witness in office, or another member's
     # key) also fails unless the end state gives it to the same member.
-    # This follows the body; no vector decides it.
+    # The standard says so since 2f89c00: "whether or not the chain ever
+    # replaced the key".
     for kb, x in r.added_to.items():
         if kb not in named:
             continue

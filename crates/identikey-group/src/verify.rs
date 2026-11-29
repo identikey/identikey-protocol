@@ -487,8 +487,9 @@ struct Evidence {
 /// part of the second check (§9.2) counts it again.
 struct Consent {
     xid: [u8; 32],
-    /// A key the entry adds signed for the member. Such a signature is never
-    /// looked at again.
+    /// A key the entry adds signed for the member. The consent test does not
+    /// ask that such a key be held in the end state. The fourth part tests
+    /// every added key on its own.
     by_added: bool,
     /// The old keys that signed and that the entry leaves with the member.
     /// Each counts when the member still holds it in the end state.
