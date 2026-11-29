@@ -3,8 +3,9 @@
 
 What this is
     A second implementation of docs/standards/identikey-group-v1.md (as
-    amended 2026-11-28 and 2026-11-29, at 9ffc89e: the three-part second
-    check of sec. 9.2, with the proposer and consent), run against every file in
+    amended 2026-11-28 and 2026-11-29, at 8865878: the four-part second
+    check of sec. 9.2, with the proposer, consent, and the added keys
+    tested against the set of keys the chain names), run against every file in
     docs/standards/vectors/group-v1/. It recomputes the group XID (sec. 3),
     the core map, entry bytes, entry_hash and sign_digest (sec. 4.1, 4.2),
     the signed entry bytes and assertion digests (sec. 4.3), checks every
@@ -989,10 +990,21 @@ def affected_roles(prior, st):
     return out
 
 
-def second_check(r, end):
+def named_keys(st):
+    """sec. 9.2 part 4: the keys a state names, encoded: every member's
+    key, the witness key, and the exit key when there is one."""
+    out = {cbor_encode(k) for m in st["roster"] for k in m["keys"]}
+    out.add(cbor_encode(st["policy"]["witness"]["key"]))
+    if "exit" in st["policy"]:
+        out.add(cbor_encode(st["policy"]["exit"]))
+    return out
+
+
+def second_check(r, end, named):
     """sec. 9.2, the second check of a rival below the end of the chain,
-    against the end state. None when all three parts hold, else why the
-    rival is retired evidence."""
+    against the end state and the set of keys the chain names in any of
+    its states (founding to end). None when all four parts hold, else why
+    the rival is retired evidence."""
     pol = end["policy"]
     if r.settled["by"] == "witness":
         in_office = cbor_encode(pol["witness"]["key"]) == r.settle_key
@@ -1029,6 +1041,23 @@ def second_check(r, end):
         m = roster.get(x)
         if m is None or not (kept & {cbor_encode(k) for k in m["keys"]}):
             return "member %s's consent is not given again" % x.hex()[:12]
+    # part 4: an added key of the rival that the chain names in any state
+    # is, in the end state, a key of the member the rival gives it to. An
+    # added key the chain names in no state is not tested. r.added_to is
+    # empty for an unreadable rival (it has no added keys the verifier can
+    # tell). The set is keys only; when and for whom a key was named is
+    # not used. Gap: the part's heading says "a key the chain has
+    # replaced", but its body tests every named key, so a key the chain
+    # names and never replaces (the witness in office, or another member's
+    # key) also fails unless the end state gives it to the same member.
+    # This follows the body; no vector decides it.
+    for kb, x in r.added_to.items():
+        if kb not in named:
+            continue
+        m = roster.get(x)
+        if m is None or kb not in {cbor_encode(k) for k in m["keys"]}:
+            return "an added key the chain has named is not member %s's key in the end state" \
+                % x.hex()[:12]
     return None
 
 
@@ -1052,6 +1081,8 @@ class Entry:
         self.actor_member = None      # XID holding it in the state before
         self.consents = []            # (xid, kept old keys that signed) per
                                       # member whose consent rests on old keys
+        self.added_to = {}            # encoded added key -> XID of the member
+                                      # whose seat it is on after (sec. 9.2 part 4)
         self.passed = []              # categories this entry passed
 
     def reject(self, step, faults):
@@ -1261,6 +1292,9 @@ def analyse(settled, pos, xid, prev):
                 # them again in the end state.
                 e.consents.append((m["xid"], after_keys & before_keys.get(m["xid"], set()) & sup))
     if prior is not None:
+        # sec. 9.2 part 4: each added key and the member the entry gives it to
+        e.added_to = {cbor_encode(k): m["xid"] for m in st["roster"] for k in m["keys"]
+                      if cbor_encode(k) in added}
         # sec. 9.2 part 3, the proposer: the member that holds actor before
         e.actor_key = cbor_encode(core["actor"])
         e.actor_member = old.get(e.actor_key)
@@ -1568,9 +1602,14 @@ def evaluate(inp, xid):
     # at all); sec. 13 and 14.1 say so, though sec. 9.2 frames retirement
     # by what the verifier "has verified" (its stored tip).
     end = settled[-1] if settled else None
+    # sec. 9.2 part 4: the keys the chain names in any state, from the
+    # founding entry to the end state (its settled entries).
+    named = set()
+    for e in settled:
+        named |= named_keys(e.state)
     for _, seq, r in o.rivals:
         if r is not None and r.status in ("settled", "established") and seq <= end.pos:
-            why = second_check(r, end.state)
+            why = second_check(r, end.state, named)
             if why:
                 r.status, r.retired = "retired", why
             else:
