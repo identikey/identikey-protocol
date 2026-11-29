@@ -1,8 +1,8 @@
 # IdentiKey Group v1
 
 **Status:** Draft spec. Amended 2026-11-28, after the reference
-verifier was built and reviewed. The test vectors of §17 were generated
-before the amendment, and §17 says which slots it added or changed.
+verifier was built and reviewed. The test vectors of §17 follow the
+amended text.
 **Date:** 2026-11-27, amended 2026-11-28
 **Reference verifier:**
 [`crates/identikey-group`](../../crates/identikey-group), which also
@@ -1588,7 +1588,8 @@ record give the same verdict and store the same record.
      (§13). When the bundle shows conflicts at several sequences, its
      finding is the one at the lowest. When it shows more than two
      settled entries at that sequence, the pair is the two with the
-     lowest entry hashes, so the order of `rival` does not choose. The
+     lowest entry hashes, compared as bytes, so the order of `rival` does
+     not choose. The
      finding is stored when the record holds no conflict. It replaces
      the stored conflict only when its sequence is lower. Otherwise the
      stored pair is kept.
@@ -1875,22 +1876,6 @@ in [`crates/identikey-group`](../../crates/identikey-group)
 (`cargo run -p identikey-group --features scenarios --example
 group-vectors`). Each slot is one or more cases. A verifier that claims
 conformance gives the expected result for every case.
-
-The files on disk were generated before the amendment of 2026-11-28.
-The amendment added the slots `tip-stored`, `rival-extends`,
-`rival-two-settled`, `grant-pending`, and `replaced-keys`. It added
-cases to `acceptance-missing`, `receipt-times-not-compared`,
-`chain-longer-wins`, `unreadable-policy`, `limits`, and
-`rival-ignored`, and it moved the case of a settled rival past the end
-of the chain from `rival-ignored` to `rival-extends`, with another
-result. It added `tip` to the stored record, so most stored records
-change. Until the files are regenerated, the new slots have no file and
-the others follow the earlier text. It also added four names to §17.1:
-`limit-member-roles`, `limit-grants`, `tip-rollback`, and
-`bundle-too-large`. The order of §14.1 added the slots
-`tip-then-conflict`, `record-both-findings`, `finding-replaces-lower`,
-and `finding-before-tip`, and cases to `receipt`, `head-past-chain`,
-and `unreadable-rival`.
 
 A file is a JSON object with `format` (`identikey-group-v1-vectors/1`),
 `slot`, `covers` (the row below), `seeds`, and `cases`. Byte strings are

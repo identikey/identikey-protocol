@@ -6,10 +6,10 @@
 - [x] Prove the entry bytes against `identikey-log`: an entry built by this crate is byte-identical to the op that `identikey-log` encodes and signs, for the same content and keys.
 - [ ] Independent check of the byte-level vectors, written from the standard's text alone by an agent that has not read the crate. Every mismatch is settled as a crate bug, a vector bug, or a gap in the standard.
 - [x] Update the standard: §17 (slots filled, file format, path) and §18 (verifier crate removed from the list). Add the crate to the README's crate list if there is one.
-- [ ] Independent review of the crate against the standard, by a reader who did not write it. Findings fixed or recorded.
-- [ ] Every gap found in the standard is listed in `design.md` under "Gaps found". A gap that changes what the standard requires is amended as its own commit and gets a fresh advise by `astra-arch-review` before this change folds.
-- [ ] Amend the standard for rulings A1 to A10 in `design.md`. The author's proposal. The gaps box above closes with this.
-- [ ] Fresh advise after preparation
+- [x] Independent review of the crate against the standard, by a reader who did not write it. Findings fixed or recorded. Done 2026-11-28: `reviews/2026-11-28-code-review.md`. Rulings in `design.md`; findings F2 to F7 fixed in `b94f4c9`, F1 stated in the standard.
+- [x] Every gap found in the standard is listed in `design.md` under "Gaps found". A gap that changes what the standard requires is amended as its own commit and gets a fresh advise by `astra-arch-review` before this change folds. Thirty gaps, ruled in `design.md` "Rulings", amended in `f2e361f`, `b3f8892`, `12dbfef`, `eaff0e7`.
+- [x] Amend the standard for rulings A1 to A10 in `design.md`. The author's proposal. The gaps box above closes with this. Done, with J1 from the first advise as §14.1.
+- [x] Fresh advise after preparation Accepted at `eaff0e7` by `grok-arch-review` (`reviews/2026-11-28-advise-grok-2.md`), after one send-back (J1). The usual reader, `astra-arch-review`, hit a usage limit mid-read and the workflow's fallback reader took over; its unfinished file is not a verdict and is not kept. The conductor ticked this line from the reader's written accept, because the reader was told not to edit this file while another agent had uncommitted work in the tree.
 - [ ] Bring the crate, the vectors, and the checker into line with the amended standard: rulings A2 to A9 and B1 to B4.
 - [ ] ASK: the user confirms A1 (what replaced keys can still do, stated and not mitigated in v1), A2 (the stored record gains the tip), and A3 (16 roles per member, 1,024 standing grants, nesting 16).
 
