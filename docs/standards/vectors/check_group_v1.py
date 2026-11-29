@@ -721,15 +721,8 @@ def s_rule(r, where):
 
 
 def s_policy(p, where, founding):
-    if founding and isinstance(p, dict):
-        # sec. 5.3: a founding entry naming another value is rejected
-        mech = p.get("mech")
-        try:
-            mech_ok = mech is None or cbor_encode(mech) == MECH_V1_BYTES_STD
-        except CborError:
-            mech_ok = False
-        if not mech_ok or p.get("visibility", "public") != "public":
-            raise Fault("mechanism-unknown", where + " names a mech or visibility v1 does not accept")
+    # A founding policy that names another mech or visibility is step 2
+    # (mechanism-unknown, see analyse); here the slots are only shape.
     s_map(p, ("mech", "rules", "witness", "visibility"), ("exit",), where)
     s_map(p["mech"], tuple(MECH_V1), (), where + ".mech")
     for slot, val in MECH_V1.items():
@@ -1042,25 +1035,39 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
         if c == "unreadable":
             e.unreadable = "policy mech or visibility"
             return analyse_unreadable(e, settled, xid, prev, oracle)
-        if c.startswith("malformed:"):
-            return e.reject(3, [(c.split(":")[1], "sec. 15: malformed policy entry")])
-    # step 2
+        # a malformed policy entry is reported by the shape rule it breaks
+        # (sec. 15), which is step 3: step 2 still runs first.
+        malformed = c.split(":")[1] if c.startswith("malformed:") else None
+    else:
+        malformed = None
+    # step 2: position and identity (sec. 14, "Three points")
     f2 = []
     if pos == 0:
         if kind != "group.found":
             return e.reject(2, [("kind-position", "first entry is %s" % kind)])
+        p = body.get("policy") if isinstance(body, dict) else None
+        if isinstance(p, dict):
+            try:
+                mech_ok = "mech" not in p or cbor_encode(p["mech"]) == MECH_V1_BYTES_STD
+            except CborError:
+                mech_ok = False
+            if not mech_ok or ("visibility" in p and p["visibility"] != "public"):
+                f2.append(("mechanism-unknown", "founding policy names a mech or visibility "
+                           "v1 does not accept"))
         x = sha256(transcript("identikey/group/xid/v1", entry_bytes_of(pe.core_map)))
         if x != xid:
             f2.append(("xid-mismatch", "computed %s" % x.hex()))
     else:
         if kind == "group.found":
             return e.reject(2, [("kind-position", "group.found at %d" % pos)])
-        # step 2 reads group and seq before step 3 checks the shape; it is
-        # done here only when the values are there to read.
+        # sec. 14: group and seq are compared only when the body is a map
+        # that holds them in their shape; otherwise step 3 reports it.
         if isinstance(body, dict):
-            if isinstance(body.get("group"), bytes) and body["group"] != xid:
+            g = body.get("group")
+            if isinstance(g, bytes) and len(g) == 32 and g != xid:
                 f2.append(("group-mismatch", "body.group is another XID"))
-            if isinstance(body.get("seq"), int) and body["seq"] != prior["seq"] + 1:
+            sq = body.get("seq")
+            if isinstance(sq, int) and 0 <= sq < 1 << 64 and sq != prior["seq"] + 1:
                 f2.append(("seq-mismatch", "body.seq %d after %d" % (body["seq"], prior["seq"])))
         if core["parent-hashes"][0] != prev.entry_hash:
             f2.append(("parent-mismatch", "parent is not the predecessor's entry hash"))
@@ -1068,6 +1075,8 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
         return e.reject(2, f2)
     e.passed.append("xid" if pos == 0 else "chain-linkage")
     # step 3
+    if malformed:
+        return e.reject(3, [(malformed, "sec. 15: malformed policy entry")])
     try:
         shape_body(kind, body)
     except Fault as f:
@@ -1078,7 +1087,11 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
     after = tentative_roster(prior, kind, body)
     old = member_keys(prior["roster"]) if prior else {}
     new = member_keys(after)
-    added = {k for k in new if k not in old}
+    # sec. 14: the added keys are the keys of the members in the founding
+    # roster or in set that are not old keys.
+    introduced = body["roster"] if kind == "group.found" else body.get("set", []) \
+        if kind == "group.roster" else []
+    added = {cbor_encode(k) for m in introduced for k in m["keys"]} - set(old)
     cand = set(old) | added
     actor_pool = old if prior else new
     f4, supplied = check_supplied_keys(e, settled["keys"], pe.sigs, e.sign_digest,
@@ -1546,7 +1559,7 @@ def compare(o, exp, inp, xid):
     out.append(("verdict", ok, "computed %s; vector %s" % (mine, want)))
     vals = []
     if ev == o.verdict:
-        if ev in ("accept", "pending", "conflict") or exp.get("reason") == "unsupported":
+        if ev in ("accept", "pending", "conflict") or ev == "reject":
             vals.append(("state_digest", o.state_digest, exp.get("state_digest")))
         if ev == "accept":
             vals.append(("entry_hash", o.entry_hash, exp["entry_hash"]))
@@ -1651,8 +1664,9 @@ def check_intermediates(R, fname, case, a):
     chain, bundle = a.chain, a.bundle
     step = case["steps"][0]
     xid = bytes.fromhex(step["input"]["xid"])
-    # Plain names (no _N suffix) are taken to mean the last entry of the
-    # bundle. The amended sec. 17 still does not say (see the report).
+    # sec. 17: a name with no number is a value of the last entry of the
+    # step's bundle; a number counts signatures in wire order or entries
+    # by sequence.
     last = chain[-1] if chain else None
 
     for name, want in inter.items():
