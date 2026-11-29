@@ -2,15 +2,20 @@
 """Independent check of the IdentiKey Group v1 test vectors.
 
 What this is
-    A second implementation of the byte-level constructions of
-    docs/standards/identikey-group-v1.md, run against every file in
+    A second implementation of docs/standards/identikey-group-v1.md (as
+    amended 2026-11-28), run against every file in
     docs/standards/vectors/group-v1/. It recomputes the group XID (sec. 3),
     the core map, entry bytes, entry_hash and sign_digest (sec. 4.1, 4.2),
     the signed entry bytes and assertion digests (sec. 4.3), checks every
-    signature under the strict Ed25519 profile (sec. 2.1, 4.4), replays the
-    chain (sec. 6) and recomputes every state digest (sec. 5.1), the
-    receipt, exit receipt and head transcripts and signatures (sec. 9, 9.4,
-    10) and the grant digest (sec. 11), and compares each with the vectors.
+    signature under the strict Ed25519 profile (sec. 2.1, 4.4), replays
+    every chain (sec. 6) and recomputes the state digest at every entry
+    (sec. 5.1), checks the limits and nesting depth (sec. 5.4), the
+    receipt, exit receipt and head transcripts and signatures (sec. 9,
+    9.4, 10), the grant digest and liveness (sec. 11), and follows the
+    order for a bundle (sec. 14, 14.1) to compute each step's verdict and
+    the stored record after the call, and compares all of it with the
+    vectors. It also checks that every reason, cause and grant refusal a
+    vector names is in the tables of sec. 17.1.
 
     It was written from the standard's text (and the documents it cites,
     RFC 8032 and RFC 8949) without reading the Rust implementation in
@@ -18,10 +23,13 @@ What this is
     design notes. CBOR is decoded and encoded by the small code below, not
     by a library.
 
-    It is not a verdict engine. Quorum counting (sec. 8 rules, the role
-    and key guard of sec. 8.3), the stored-record logic and freeze
-    bookkeeping are not implemented. A case whose expected fault needs one
-    of those is reported as "not checked" with the reason.
+    Quorum counting (the rules of sec. 8, the role and key guard of sec.
+    8.3, and check 3 of sec. 15) is not implemented. Where the vector says
+    a chain entry fails one of those, the script takes that as given and
+    reports the step as "not checked" unless something else disagrees.
+    Where a rival or an unreadable entry passes every check here, the
+    script assumes its quorum is met; when the expected result needs the
+    opposite, the step is "not checked" and says so.
 
 How to run
     python3 -m venv /some/scratch/venv
@@ -29,8 +37,9 @@ How to run
     /some/scratch/venv/bin/python docs/standards/vectors/check_group_v1.py [-v] [file.json ...]
 
     With no file arguments it reads every file in group-v1/ next to this
-    script. -v prints every individual check. Exit status is 1 if any
-    check fails, else 0.
+    script, and the standard at ../identikey-group-v1.md for the sec. 17.1
+    names. -v prints every individual check. Exit status is 1 if any check
+    fails, else 0.
 
 Packages
     cryptography  (Ed25519 verification equation, via OpenSSL)
@@ -413,6 +422,26 @@ def seed_public(n):
     return k.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
 
 
+
+
+# ---------------------------------------------------------------------------
+# Nesting depth (sec. 5.4)
+# ---------------------------------------------------------------------------
+
+def depth(v):
+    """Depth of a decoded item, counted from the item itself."""
+    if isinstance(v, list):
+        return 1 + max((depth(x) for x in v), default=0)
+    if isinstance(v, dict):
+        return 1 + max((max(depth(k), depth(x)) for k, x in v.items()), default=0)
+    if isinstance(v, Tag):
+        return 1 + depth(v.value)
+    return 0
+
+
+MAX_DEPTH = 16
+
+
 # ---------------------------------------------------------------------------
 # Signed entry (sec. 4.1 - 4.3)
 # ---------------------------------------------------------------------------
@@ -422,11 +451,6 @@ KINDS = ("group.found", "group.roster", "group.policy", "group.delegate",
 CORE_KEYS = {"hlc", "body", "kind", "type", "actor", "parent-hashes",
              "format-version"}
 SIGNED_PRED_DIGEST = sha256(bytes.fromhex("d99c4003"))  # 'signed' as tag 40000
-
-
-def array_header(n):
-    """sec. 4.3: dCBOR array header for n items."""
-    return _head(4, n)
 
 
 def assertion_bytes(sig):
@@ -448,7 +472,7 @@ def sign_digest_of(core_map):
 def build_signed_entry(core_map, sigs):
     """sec. 4.3 from the parts: content and signatures (any order)."""
     asr = sorted(set(sigs), key=assertion_digest)
-    return (bytes.fromhex("d8c8") + array_header(1 + len(asr)) +
+    return (bytes.fromhex("d8c8") + _head(4, 1 + len(asr)) +
             entry_bytes_of(core_map) + b"".join(assertion_bytes(s) for s in asr))
 
 
@@ -463,134 +487,136 @@ class ParsedEntry:
 
 
 def parse_signed_entry(op):
-    """Decode a signed entry. Returns ParsedEntry with .faults (list of
-    (code, detail)) and, when recoverable, .core, .core_map, .sigs."""
+    """sec. 14 step 1 for one entry. .faults is a list of (code, detail),
+    all of step 1. .core, .core_map, .sigs, .body when recoverable."""
     e = ParsedEntry()
-    e.op, e.faults, e.core, e.core_map, e.sigs = op, [], None, None, []
-    e.rebuilt = None
+    e.op, e.faults, e.core, e.core_map, e.sigs, e.body = op, [], None, None, [], None
+    f = e.faults
     if len(op) > 65536:
-        e.faults.append(("entry-too-large", "%d bytes" % len(op)))
+        f.append(("entry-too-large", "%d bytes" % len(op)))
     try:
-        v = cbor_decode(op)
+        v, canon = is_canonical(op)
     except CborError as x:
-        e.faults.append(("entry-encoding", "not CBOR: %s" % x))
+        f.append(("entry-encoding", "not CBOR: %s" % x))
         return e
+    if not canon:
+        f.append(("entry-encoding", "does not re-encode to the bytes given"))
     if isinstance(v, Tag) and v.tag == 200 and isinstance(v.value, Tag) and \
             v.value.tag == 201 and isinstance(v.value.value, dict):
-        # Bare entry bytes, not wrapped: an entry with no signature at all.
-        # sec. 4.3 does not say how n = 0 is written (see the report).
-        e.faults.append(("entry-unsigned", "bare entry bytes, no signature envelope"))
+        f.append(("entry-unsigned", "bare entry bytes, no assertion (sec. 4.3: n >= 1)"))
         e.core = v.value.value
-        try:
-            e.core_map = cbor_encode(e.core)
-        except CborError:
-            pass
+    elif not (isinstance(v, Tag) and v.tag == 200 and isinstance(v.value, list) and v.value):
+        f.append(("entry-envelope", "not tag 200 around an array"))
         return e
-    if not (isinstance(v, Tag) and v.tag == 200 and isinstance(v.value, list)
-            and len(v.value) >= 1):
-        e.faults.append(("entry-encoding", "not tag 200 around an array"))
-        return e
-    subj, rest = v.value[0], v.value[1:]
-    if isinstance(subj, bytes):
-        e.faults.append(("entry-elided", "content is an elided digest"))
-    elif isinstance(subj, Tag) and subj.tag == 200:
-        inner = subj.value
-        if isinstance(inner, Tag) and inner.tag == 201 and isinstance(inner.value, dict):
-            e.core = inner.value
-        elif isinstance(inner, list):
-            # the wrapped content is itself a node: it carries assertions
-            elided = any(isinstance(a, bytes) for a in inner[1:])
-            e.faults.append(("entry-elided" if elided else "entry-assertion",
-                             "content carries %d assertion(s)%s" %
-                             (len(inner) - 1, ", elided" if elided else "")))
-            if inner and isinstance(inner[0], Tag) and inner[0].tag == 201 \
-                    and isinstance(inner[0].value, dict):
-                e.core = inner[0].value
-        else:
-            e.faults.append(("entry-encoding", "wrapped content is not a leaf"))
     else:
-        e.faults.append(("entry-encoding", "first element is not the wrapped content"))
-    if not rest:
-        e.faults.append(("entry-unsigned", "no signature assertion"))
-    algs_ok = True
-    for a in rest:
-        if isinstance(a, bytes):
-            e.faults.append(("entry-elided", "assertion elided"))
-            algs_ok = False
-            continue
-        if not (isinstance(a, dict) and len(a) == 1 and 3 in a):
-            e.faults.append(("entry-assertion", "assertion with another predicate"))
-            algs_ok = False
-            continue
-        obj = a[3]
-        if not (isinstance(obj, Tag) and obj.tag == 201 and
-                isinstance(obj.value, Tag) and obj.value.tag == 40020):
-            e.faults.append(("signature-algorithm", "'signed' object is not a tag-40020 signature"))
-            algs_ok = False
-            continue
-        s = obj.value.value
-        if isinstance(s, list) and len(s) == 2 and s[0] == 2 and isinstance(s[1], bytes) \
-                and len(s[1]) == 64:
-            e.sigs.append(s[1])
-        else:
-            e.faults.append(("signature-algorithm", "signature is not Ed25519 [2, bstr .size 64]: %r"
-                             % (s[0] if isinstance(s, list) and s else type(s).__name__)))
-            algs_ok = False
-    if e.core is not None:
-        try:
-            e.core_map = cbor_encode(e.core)
-        except CborError:
-            e.faults.append(("entry-encoding", "core map does not encode"))
-    if e.core_map is not None and algs_ok and e.sigs and \
-            not any(c in ("entry-elided", "entry-assertion") for c, _ in e.faults):
-        e.rebuilt = build_signed_entry(e.core_map, e.sigs)
-        if e.rebuilt != op:
-            if len(set(e.sigs)) != len(e.sigs):
-                e.faults.append(("signature-repeated", "one assertion appears twice"))
-            elif e.sigs != sorted(e.sigs, key=assertion_digest):
-                e.faults.append(("signature-order", "assertions not in ascending digest order"))
+        subj, rest = v.value[0], v.value[1:]
+        if isinstance(subj, bytes):
+            f.append(("entry-elided", "content is an elided digest"))
+        elif isinstance(subj, Tag) and subj.tag == 200:
+            inner = subj.value
+            if isinstance(inner, Tag) and inner.tag == 201 and isinstance(inner.value, dict):
+                e.core = inner.value
+            elif isinstance(inner, list):
+                elided = any(isinstance(a, bytes) for a in inner[1:])
+                f.append(("entry-elided" if elided else "entry-assertion",
+                          "content carries %d assertion(s)" % (len(inner) - 1)))
+                if inner and isinstance(inner[0], Tag) and inner[0].tag == 201 \
+                        and isinstance(inner[0].value, dict):
+                    e.core = inner[0].value
             else:
-                e.faults.append(("entry-encoding", "bytes differ from the sec. 4.3 rebuild"))
-    if e.core is not None:
-        check_core(e)
+                f.append(("entry-envelope", "wrapped content is not a leaf"))
+        else:
+            f.append(("entry-envelope", "first element is not the wrapped content"))
+        if not rest:
+            f.append(("entry-unsigned", "array of one item, no assertion"))
+        layout_ok = True
+        for a in rest:
+            if isinstance(a, bytes):
+                f.append(("entry-elided", "assertion elided"))
+                layout_ok = False
+                continue
+            if not (isinstance(a, dict) and len(a) == 1 and 3 in a):
+                f.append(("entry-assertion", "assertion with another predicate"))
+                layout_ok = False
+                continue
+            obj = a[3]
+            if isinstance(obj, bytes):
+                f.append(("entry-elided", "signature object elided"))
+                layout_ok = False
+                continue
+            s = obj.value.value if (isinstance(obj, Tag) and obj.tag == 201 and
+                                    isinstance(obj.value, Tag) and obj.value.tag == 40020) else None
+            if isinstance(s, list) and len(s) == 2 and s[0] == 2 and \
+                    isinstance(s[1], bytes) and len(s[1]) == 64:
+                e.sigs.append(s[1])
+            else:
+                f.append(("signature-algorithm", "'signed' object is not an Ed25519 signature"))
+                layout_ok = False
+        if e.core is not None and layout_ok and e.sigs and canon and \
+                not any(c in ("entry-elided", "entry-assertion", "entry-envelope") for c, _ in f):
+            try:
+                rebuilt = build_signed_entry(cbor_encode(e.core), e.sigs)
+            except CborError:
+                rebuilt = None
+            if rebuilt != op:
+                if len(set(e.sigs)) != len(e.sigs):
+                    f.append(("signature-repeated", "one assertion appears twice"))
+                elif e.sigs != sorted(e.sigs, key=assertion_digest):
+                    f.append(("signature-order", "assertions not in ascending digest order"))
+                else:
+                    f.append(("entry-envelope", "bytes differ from the sec. 4.3 layout"))
+    if e.core is None:
+        return e
+    try:
+        e.core_map = cbor_encode(e.core)
+    except CborError:
+        f.append(("entry-encoding", "core map does not encode"))
+        return e
+    c = e.core
+    if set(c.keys()) != CORE_KEYS:
+        f.append(("entry-core", "core map keys %s" % sorted(map(str, c.keys()))))
+        return e
+    hlc = c["hlc"]
+    if not (isinstance(hlc, list) and len(hlc) == 2 and
+            all(isinstance(x, int) and x >= 0 for x in hlc) and
+            isinstance(c["body"], bytes) and isinstance(c["kind"], str) and
+            c["type"] == "ball.action" and isinstance(c["actor"], bytes) and
+            len(c["actor"]) == 32 and c["format-version"] == 4 and
+            isinstance(c["parent-hashes"], list) and
+            all(isinstance(p, bytes) and len(p) == 32 for p in c["parent-hashes"])):
+        f.append(("entry-core", "core map value of the wrong type"))
+        return e
+    want = 0 if c["kind"] == "group.found" else 1
+    if len(c["parent-hashes"]) != want:
+        f.append(("entry-parents", "%d parent hashes" % len(c["parent-hashes"])))
+    # sec. 4.1, 5.4, 14 step 1: the body is canonical dCBOR within depth 16
+    try:
+        body, bcanon = is_canonical(c["body"])
+        if not bcanon:
+            f.append(("body-encoding", "body is not canonical dCBOR"))
+        elif depth(body) > MAX_DEPTH:
+            f.append(("body-encoding", "body nests %d deep" % depth(body)))
+        else:
+            e.body = body
+    except CborError as x:
+        f.append(("body-encoding", "body is not CBOR: %s" % x))
     return e
 
 
-def check_core(e):
-    c = e.core
-    if set(c.keys()) != CORE_KEYS:
-        e.faults.append(("entry-core", "core map keys %s" % sorted(map(str, c.keys()))))
-        return
-    hlc = c["hlc"]
-    ok = (isinstance(hlc, list) and len(hlc) == 2 and
-          all(isinstance(x, int) and x >= 0 for x in hlc) and
-          isinstance(c["body"], bytes) and isinstance(c["kind"], str) and
-          c["type"] == "ball.action" and isinstance(c["actor"], bytes) and
-          len(c["actor"]) == 32 and c["format-version"] == 4 and
-          isinstance(c["parent-hashes"], list))
-    if not ok:
-        e.faults.append(("entry-core", "core map value of the wrong type"))
-        return
-    ph = c["parent-hashes"]
-    if not all(isinstance(p, bytes) and len(p) == 32 for p in ph):
-        e.faults.append(("entry-parents", "parent hash not 32 bytes"))
-        return
-    want = 0 if c["kind"] == "group.found" else 1
-    if len(ph) != want:
-        e.faults.append(("entry-parents", "%d parent hashes" % len(ph)))
-
-
 # ---------------------------------------------------------------------------
-# Bodies, shape rules (sec. 5, 5.2), mechanisms (sec. 5.3)
+# Shape rules (sec. 5, 5.2), keys (sec. 2.2), mechanisms (sec. 5.3, 15)
 # ---------------------------------------------------------------------------
 
 ROLE_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 MECH_V1 = {"auth": "quorum-v1", "settle": "witness-v1", "anchor": "none",
            "release": "none"}
-
-
-class Unreadable(Exception):
-    pass
+# sec. 15, transcribed from the standard: "the bytes of the v1 map".
+MECH_V1_BYTES_STD = bytes.fromhex(
+    "A4 64 61757468 69 71756F72756D2D7631"
+    "66 616E63686F72 64 6E6F6E65"
+    "66 736574746C65 6A 7769746E6573732D7631"
+    "67 72656C65617365 64 6E6F6E65".replace(" ", ""))
+VIS_V1_BYTES_STD = bytes.fromhex("667075626C6963")
 
 
 def s_map(v, req, opt, where):
@@ -605,7 +631,7 @@ def s_map(v, req, opt, where):
 
 
 def s_uint(v, where):
-    if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 1 << 64):
+    if not (isinstance(v, int) and 0 <= v < 1 << 64):
         raise Fault("shape-type", where + " is not an unsigned integer")
 
 
@@ -633,13 +659,14 @@ def s_array(v, where, required, sortkey):
 def s_key(v, where):
     """sec. 2.2 under quorum-v1 / witness-v1: the default form only."""
     if isinstance(v, dict):
-        if set(v.keys()) == {"alg", "key"} and isinstance(v.get("alg"), str):
+        if set(v.keys()) == {"alg", "key"} and isinstance(v["alg"], str) \
+                and isinstance(v["key"], bytes):
             if v["alg"] == "ed25519":
                 raise Fault("key-ed25519-map", where + " is Ed25519 written as a map")
             raise Fault("key-tagged-form", "%s is tagged form alg=%r" % (where, v["alg"]))
-        raise Fault("shape-type", where + " is neither a key nor a key map")
+        raise Fault("key-shape", where + " is not the closed tagged-form map")
     if not isinstance(v, bytes):
-        raise Fault("shape-type", where + " is not a key")
+        raise Fault("key-shape", where + " is neither a byte string nor a key map")
     if len(v) != 32:
         raise Fault("key-length", "%s is %d bytes" % (where, len(v)))
     f = key_fault(v)
@@ -672,8 +699,6 @@ def s_member(m, where):
     for r in m["roles"]:
         s_role(r, where + ".roles[]")
     s_array(m["roles"], where + ".roles", True, lambda r: r.encode())
-    if len(m["keys"]) > 8:
-        raise Fault("limit-member-keys", "%s has %d keys" % (where, len(m["keys"])))
 
 
 def s_members(v, where, required):
@@ -691,32 +716,25 @@ def s_rule(r, where):
         if k not in ("majority", "all"):
             raise Fault("threshold-form", "%s.k = %r" % (where, k))
     elif not (isinstance(k, int) and 0 <= k < 1 << 64):
-        raise Fault("threshold-form", "%s.k is %r" % (where, type(k).__name__))
+        raise Fault("threshold-form", "%s.k is %r" % (where, k))
     s_role(r["role"], where + ".role")
 
 
-def policy_mech_known(p):
-    """sec. 15: read mech and visibility before anything else.
-    Returns None when known, else a description of the unknown value."""
-    if not isinstance(p, dict):
-        return None
-    mech = p.get("mech")
-    if isinstance(mech, dict):
-        for slot, val in mech.items():
-            if slot in MECH_V1 and val != MECH_V1[slot]:
-                return "mech.%s = %r" % (slot, val)
-    vis = p.get("visibility")
-    if vis is not None and vis != "public":
-        return "visibility = %r" % (vis,)
-    return None
-
-
-def s_policy(p, where):
+def s_policy(p, where, founding):
+    if founding and isinstance(p, dict):
+        # sec. 5.3: a founding entry naming another value is rejected
+        mech = p.get("mech")
+        try:
+            mech_ok = mech is None or cbor_encode(mech) == MECH_V1_BYTES_STD
+        except CborError:
+            mech_ok = False
+        if not mech_ok or p.get("visibility", "public") != "public":
+            raise Fault("mechanism-unknown", where + " names a mech or visibility v1 does not accept")
     s_map(p, ("mech", "rules", "witness", "visibility"), ("exit",), where)
     s_map(p["mech"], tuple(MECH_V1), (), where + ".mech")
     for slot, val in MECH_V1.items():
         if p["mech"][slot] != val:
-            raise Fault("mechanism-unknown", "%s.mech.%s = %r" % (where, slot, p["mech"][slot]))
+            raise Fault("mechanism-unknown", "%s.mech.%s" % (where, slot))
     if p["visibility"] != "public":
         raise Fault("mechanism-unknown", where + ".visibility")
     s_map(p["rules"], ("roster", "policy"), ("delegate", "revoke"), where + ".rules")
@@ -728,50 +746,60 @@ def s_policy(p, where):
         s_key(p["exit"], where + ".exit")
 
 
-def s_digests(v, where, required):
+def s_digests(v, where):
     if not isinstance(v, list):
         raise Fault("shape-type", where + " is not an array")
     for d in v:
         s_bstr(d, 32, where + "[]")
-    if v or not required:
-        s_array(v, where, required, lambda d: d)
+    s_array(v, where, False, lambda d: d)
 
 
-def parse_body(kind, body_bytes, seq_index):
-    """Decode and shape-check a body. Raises Fault or Unreadable."""
-    try:
-        body, canon = is_canonical(body_bytes)
-    except CborError as x:
-        raise Fault("body-encoding", "body is not CBOR: %s" % x)
-    if kind not in KINDS:
-        raise Unreadable("kind %r" % kind)
-    if kind == "group.policy" and isinstance(body, dict):
-        u = policy_mech_known(body.get("policy"))
-        if u:
-            raise Unreadable(u)
-    if not canon:
-        raise Fault("body-encoding", "body is not deterministic CBOR")
+def classify_policy(body):
+    """sec. 15, the four tests for a group.policy entry after the founding
+    one. Returns 'malformed:<code>', 'unreadable' or 'readable'."""
+    if not isinstance(body, dict):
+        return "malformed:shape-type"
+    if "policy" not in body:
+        return "malformed:shape-missing-key"
+    p = body["policy"]
+    if not isinstance(p, dict):
+        return "malformed:shape-type"
+    if "mech" in p:
+        try:
+            if cbor_encode(p["mech"]) != MECH_V1_BYTES_STD:
+                return "unreadable"
+        except CborError:
+            return "unreadable"
+    if "visibility" in p and p["visibility"] != "public":
+        return "unreadable"
+    if "mech" not in p or "visibility" not in p:
+        return "malformed:shape-missing-key"
+    return "readable"
+
+
+def shape_body(kind, body):
+    """sec. 14 step 3. Raises Fault."""
     if kind == "group.found":
         s_map(body, ("v", "salt", "roster", "policy", "state"), (), "body")
         if body["v"] != 1:
             raise Fault("shape-version", "v = %r" % (body["v"],))
         s_bstr(body["salt"], 16, "body.salt")
         s_members(body["roster"], "body.roster", True)
-        s_policy(body["policy"], "body.policy")
+        s_policy(body["policy"], "body.policy", True)
         s_bstr(body["state"], 32, "body.state")
-        return body
+        return
     common = ("group", "seq", "exp")
     if kind == "group.roster":
         s_map(body, common + ("state",), ("set", "drop"), "body")
         if "set" in body:
             s_members(body["set"], "body.set", False)
         if "drop" in body:
-            s_digests(body["drop"], "body.drop", False)
+            s_digests(body["drop"], "body.drop")
     elif kind == "group.policy":
         s_map(body, common + ("policy", "state"), ("keep",), "body")
-        s_policy(body["policy"], "body.policy")
+        s_policy(body["policy"], "body.policy", False)
         if "keep" in body:
-            s_digests(body["keep"], "body.keep", False)
+            s_digests(body["keep"], "body.keep")
     else:
         s_map(body, common + ("grant", "state"), (), "body")
         s_bstr(body["grant"], 32, "body.grant")
@@ -779,11 +807,10 @@ def parse_body(kind, body_bytes, seq_index):
     s_uint(body["seq"], "body.seq")
     s_uint(body["exp"], "body.exp")
     s_bstr(body["state"], 32, "body.state")
-    return body
 
 
 # ---------------------------------------------------------------------------
-# Replay (sec. 6), roster rules (sec. 7), lockout (sec. 8.4), limits (5.4)
+# Replay (sec. 6), roster rules (sec. 7), lockout (sec. 8.4)
 # ---------------------------------------------------------------------------
 
 def state_bytes(st):
@@ -794,13 +821,27 @@ def state_digest(st):
     return sha256(state_bytes(st))
 
 
-def member_keys(st):
-    """{key bytes(dCBOR) -> member xid}"""
+def member_keys(roster):
     out = {}
-    for m in st["roster"]:
+    for m in roster:
         for k in m["keys"]:
             out[cbor_encode(k)] = m["xid"]
     return out
+
+
+def tentative_roster(prior, kind, body):
+    """The roster after the entry, applied leniently, for candidate keys
+    and limits in step 4 (the transition is only checked in step 5)."""
+    if kind == "group.found":
+        return body["roster"]
+    if kind != "group.roster":
+        return prior["roster"]
+    cur = {m["xid"]: m for m in prior["roster"]}
+    for d in body.get("drop", []):
+        cur.pop(d, None)
+    for m in body.get("set", []):
+        cur[m["xid"]] = m
+    return [cur[x] for x in sorted(cur)]
 
 
 def apply_entry(prior, kind, body):
@@ -814,13 +855,12 @@ def apply_entry(prior, kind, body):
         sets, drops = body.get("set", []), body.get("drop", [])
         if not sets and not drops:
             raise Fault("roster-no-change", "neither set nor drop")
-        setx = {m["xid"] for m in sets}
-        if setx & set(drops):
+        if {m["xid"] for m in sets} & set(drops):
             raise Fault("roster-set-and-drop", "an xid is in set and drop")
         cur = {m["xid"]: m for m in prior["roster"]}
         for d in drops:
             if d not in cur:
-                raise Fault("roster-drop-absent", "drop %s names no member" % d.hex()[:16])
+                raise Fault("roster-drop-absent", "drop names no member")
         for m in sets:
             if cur.get(m["xid"]) == m:
                 raise Fault("roster-set-unchanged", "set member identical to present")
@@ -829,7 +869,7 @@ def apply_entry(prior, kind, body):
         for m in sets:
             cur[m["xid"]] = m
         st["roster"] = [cur[x] for x in sorted(cur)]
-        before, after = member_keys(prior), {}
+        before, after = member_keys(prior["roster"]), {}
         for m in st["roster"]:
             for k in m["keys"]:
                 kb = cbor_encode(k)
@@ -849,6 +889,8 @@ def apply_entry(prior, kind, body):
     elif kind == "group.delegate":
         if body["grant"] in prior["grants"]:
             raise Fault("delegate-standing", "digest already standing")
+        if len(prior["grants"]) >= 1024:
+            raise Fault("limit-grants", "1,024 grants already stand")
         st["grants"] = sorted(prior["grants"] + [body["grant"]])
     elif kind == "group.revoke":
         if body["grant"] not in prior["grants"]:
@@ -860,7 +902,7 @@ def apply_entry(prior, kind, body):
 
 
 def roster_rules(st):
-    """sec. 7, sec. 5.4 roster size, sec. 8.4 lockout."""
+    """sec. 7 (step 5)."""
     seen = set()
     for m in st["roster"]:
         for k in m["keys"]:
@@ -868,8 +910,6 @@ def roster_rules(st):
             if kb in seen:
                 raise Fault("key-shared", "a key is under two members")
             seen.add(kb)
-    if len(st["roster"]) > 256:
-        raise Fault("limit-roster", "%d members" % len(st["roster"]))
     w = cbor_encode(st["policy"]["witness"]["key"])
     ex = cbor_encode(st["policy"]["exit"]) if "exit" in st["policy"] else None
     if ex is not None and ex == w:
@@ -878,362 +918,675 @@ def roster_rules(st):
         raise Fault("witness-is-member-key", "witness key is a member key")
     if ex is not None and ex in seen:
         raise Fault("exit-is-member-key", "exit key is a member key")
+
+
+def lockout(st):
+    """sec. 8.4 (step 6). Returns a list of faults."""
+    out = []
     for name, r in sorted(st["policy"]["rules"].items()):
         n = sum(1 for m in st["roster"] if r["role"] in m["roles"])
         if n == 0:
-            raise Fault("lockout-no-holder", "rule %s: role %r has no holder" % (name, r["role"]))
+            out.append(("lockout-no-holder", "rule %s" % name))
+            continue
         k = r["k"]
         if isinstance(k, int):
             if k == 0:
-                raise Fault("lockout-k-zero", "rule %s" % name)
+                out.append(("lockout-k-zero", "rule %s" % name))
+                continue
             if k > n:
-                raise Fault("lockout-k-above-holders", "rule %s: k=%d, %d holders" % (name, k, n))
+                out.append(("lockout-k-above-holders", "rule %s: k=%d, %d holders" % (name, k, n)))
             need = k
         elif k == "majority":
             need = n // 2 + 1
         else:
             need = n
         if need > 48:
-            raise Fault("lockout-over-48", "rule %s needs %d" % (name, need))
-
-
-def roles_by_member(st):
-    return {m["xid"]: set(m["roles"]) for m in st["roster"]} if st else {}
+            out.append(("lockout-over-48", "rule %s needs %d" % (name, need)))
+    return out
 
 
 # ---------------------------------------------------------------------------
-# Per-entry analysis (sec. 14 steps 1-5, 7 and 8; step 6 quorum excluded)
+# One entry (sec. 14 steps 1-8, and sec. 15 for an unreadable entry)
 # ---------------------------------------------------------------------------
 
-class EntryResult:
-    pass
+QUORUM_REASONS = {"rule-not-met", "guard-not-met", "rule-absent"}
 
 
-def analyse_entry(settled, index, xid, prev):
-    """prev: None for position 0, else the EntryResult of the predecessor
-    (its .state and .entry_hash). Returns an EntryResult with .faults
-    (list of (code, detail)), .receipt (None or cause), .state, etc."""
-    r = EntryResult()
-    r.index, r.faults, r.state, r.receipt = index, [], None, None
-    r.entry_hash = r.sign_digest = r.core_map = None
-    r.kind, r.body, r.unreadable = None, None, None
-    r.notes = []
-    prior = prev.state if prev is not None else None
-    r.settled = settled
-    if not isinstance(settled, dict) or set(settled) != {"op", "keys", "by", "time", "receipt"} \
-            or not isinstance(settled.get("op"), bytes) or not isinstance(settled.get("keys"), list) \
-            or not isinstance(settled.get("receipt"), bytes) or not isinstance(settled.get("time"), int):
-        r.faults.append(("bundle-shape", "Settled record malformed"))
-        return r
-    pe = parse_signed_entry(settled["op"])
-    r.parsed = pe
-    r.faults.extend(pe.faults)
-    if pe.core_map is None:
-        return r
-    r.core_map = pe.core_map
-    r.entry_hash = b3(entry_bytes_of(pe.core_map))
-    r.sign_digest = sign_digest_of(pe.core_map)
-    if any(c in ("entry-core", "entry-encoding") for c, _ in pe.faults):
-        return r
-    core = pe.core
-    r.kind = core["kind"]
-    # sec. 14 step 2 / sec. 4: position and linkage
-    if index == 0 and r.kind != "group.found":
-        r.faults.append(("kind-position", "first entry is %s" % r.kind))
-        return r
-    if index > 0 and r.kind == "group.found":
-        r.faults.append(("kind-position", "group.found at position %d" % index))
-        return r
-    if index == 0:
-        r.xid = sha256(transcript("identikey/group/xid/v1", entry_bytes_of(pe.core_map)))
-        if r.xid != xid:
-            r.faults.append(("xid-mismatch", "computed %s" % r.xid.hex()))
-    else:
-        ph = core["parent-hashes"]
-        if len(ph) == 1 and (prev.entry_hash is None or ph[0] != prev.entry_hash):
-            r.faults.append(("parent-mismatch", "parent %s, predecessor %s" % (
-                ph[0].hex()[:16], prev.entry_hash.hex()[:16] if prev.entry_hash else None)))
-    # signatures under supplied keys (sec. 4.4 first bullet), keys well formed
-    keys = settled["keys"]
-    sigs = pe.sigs
-    key_bytes = []
-    if len(keys) != len(sigs) and not any(c in ("signature-algorithm", "signature-repeated",
-                                                "entry-elided", "entry-unsigned")
-                                          for c, _ in pe.faults):
-        r.faults.append(("bundle-shape", "%d keys for %d signatures" % (len(keys), len(sigs))))
+class Entry:
+    """status: settled | pending | rejected | established
+    .step and .faults describe the first failing step."""
+
+    def __init__(self, pos):
+        self.pos = pos
+        self.status = None
+        self.step = None
+        self.faults = []
+        self.cause = None
+        self.state = self.state_digest = self.entry_hash = None
+        self.core_map = self.parsed = self.kind = self.body = None
+        self.unreadable = False
+        self.assumed_quorum = False   # passed only because quorum is not checked
+        self.oracle = None            # quorum verdict taken from the vector
+        self.passed = []              # categories this entry passed
+
+    def reject(self, step, faults):
+        self.status, self.step, self.faults = "rejected", step, faults
+        return self
+
+    def reasons(self):
+        return [c for c, _ in self.faults]
+
+
+def check_supplied_keys(e, keys, sigs, digest, old, cand, actor):
+    """sec. 4.4 and sec. 13 for the keys a bundle supplies. cand is None
+    for an unreadable entry (sec. 15 check 2: a key that is not old is
+    not counted and not a reason to reject)."""
+    out = []
+    if len(keys) != len(sigs):
+        out.append(("signature-key-count", "%d keys for %d signatures" % (len(keys), len(sigs))))
+    good = []
     for i, k in enumerate(keys):
         try:
             s_key(k, "keys[%d]" % i)
+            good.append(k)
         except Fault as f:
-            r.faults.append((f.code, f.detail))
-            key_bytes.append(None)
-            continue
-        key_bytes.append(k)
-    kb_enc = [cbor_encode(k) for k in keys if isinstance(k, (bytes, dict))]
-    if len(set(kb_enc)) != len(kb_enc):
-        r.faults.append(("key-repeated", "a key is supplied twice"))
-    r.sig_ok = []
-    for i, (k, s) in enumerate(zip(key_bytes, sigs)):
-        if k is None:
-            r.sig_ok.append(False)
-            continue
-        f = verify_strict(k, s, r.sign_digest)
-        r.sig_ok.append(f is None)
-        if f is not None:
-            r.faults.append(("signature-invalid", "signature %d: %s" % (i, f)))
-    # body
+            out.append((f.code, "supplied " + f.detail))
+            good.append(None)
+    enc = [_keysort(k) for k in keys]
+    if len(set(enc)) != len(enc):
+        out.append(("key-repeated", "a key is supplied twice"))
+    if len(keys) == len(sigs):
+        for i, (k, s) in enumerate(zip(good, sigs)):
+            if k is not None:
+                r = verify_strict(k, s, digest)
+                if r is not None:
+                    out.append(("signature-invalid", "signature %d: %s" % (i, r)))
+    supplied = [cbor_encode(k) for k in good if k is not None]
+    if cand is not None:
+        for i, kb in enumerate(supplied):
+            if kb not in cand:
+                out.append(("signature-unattributable", "key %d is not a candidate key" % i))
+    a = cbor_encode(actor)
+    if a not in old:
+        out.append(("actor-not-member", "actor is not a member key before the entry"))
+    if a not in supplied:
+        out.append(("actor-not-signer", "actor did not sign"))
+    return out, supplied
+
+
+def analyse(settled, pos, xid, prev, oracle=None, rival=False):
+    """One Settled record at sequence pos, against prev (the Entry at
+    pos - 1, settled) or None at 0. oracle: a quorum reason the vector
+    gives for this entry, or None."""
+    e = Entry(pos)
+    e.settled = settled
+    prior = prev.state if prev is not None else None
+    pe = parse_signed_entry(settled["op"])
+    e.parsed = pe
+    if pe.core_map is not None:
+        e.core_map = pe.core_map
+        e.entry_hash = b3(entry_bytes_of(pe.core_map))
+        e.sign_digest = sign_digest_of(pe.core_map)
+    if pe.faults:
+        return e.reject(1, pe.faults)
+    e.passed.append("signed-entry-bytes")
+    core, body = pe.core, pe.body
+    e.kind = kind = core["kind"]
+    if kind not in KINDS:
+        if pos == 0:
+            return e.reject(2, [("founding-unreadable", "kind %r" % kind)])
+        e.unreadable = "kind %r" % kind
+        return analyse_unreadable(e, settled, xid, prev, oracle)
+    if kind == "group.policy" and pos > 0:
+        c = classify_policy(body)
+        if c == "unreadable":
+            e.unreadable = "policy mech or visibility"
+            return analyse_unreadable(e, settled, xid, prev, oracle)
+        if c.startswith("malformed:"):
+            return e.reject(3, [(c.split(":")[1], "sec. 15: malformed policy entry")])
+    # step 2
+    f2 = []
+    if pos == 0:
+        if kind != "group.found":
+            return e.reject(2, [("kind-position", "first entry is %s" % kind)])
+        x = sha256(transcript("identikey/group/xid/v1", entry_bytes_of(pe.core_map)))
+        if x != xid:
+            f2.append(("xid-mismatch", "computed %s" % x.hex()))
+    else:
+        if kind == "group.found":
+            return e.reject(2, [("kind-position", "group.found at %d" % pos)])
+        # step 2 reads group and seq before step 3 checks the shape; it is
+        # done here only when the values are there to read.
+        if isinstance(body, dict):
+            if isinstance(body.get("group"), bytes) and body["group"] != xid:
+                f2.append(("group-mismatch", "body.group is another XID"))
+            if isinstance(body.get("seq"), int) and body["seq"] != prior["seq"] + 1:
+                f2.append(("seq-mismatch", "body.seq %d after %d" % (body["seq"], prior["seq"])))
+        if core["parent-hashes"][0] != prev.entry_hash:
+            f2.append(("parent-mismatch", "parent is not the predecessor's entry hash"))
+    if f2:
+        return e.reject(2, f2)
+    e.passed.append("xid" if pos == 0 else "chain-linkage")
+    # step 3
     try:
-        body = parse_body(r.kind, core["body"], index)
-    except Unreadable as u:
-        r.unreadable = str(u)
-        analyse_unreadable(r, prev, xid, key_bytes)
-        return r
+        shape_body(kind, body)
     except Fault as f:
-        r.faults.append((f.code, f.detail))
-        return r
-    r.body = body
-    if index > 0:
-        if body["group"] != xid:
-            r.faults.append(("group-mismatch", "body.group is another XID"))
-        if prior is None:
-            r.faults.append(("seq-mismatch", "no accepted predecessor"))
-            return r
-        if body["seq"] != prior["seq"] + 1:
-            r.faults.append(("seq-mismatch", "body.seq %d after %d" % (
-                body["seq"], prior["seq"])))
-    # replay
-    try:
-        st = apply_entry(prior, r.kind, body)
-        roster_rules(st)
-    except Fault as f:
-        r.faults.append((f.code, f.detail))
-        return r
-    r.state = st
-    r.state_digest = state_digest(st)
-    if r.state_digest != body["state"]:
-        r.faults.append(("state-digest-mismatch", "computed %s, body has %s" % (
-            r.state_digest.hex(), body["state"].hex())))
-    # candidate keys, actor, acceptance, limits (sec. 4.4, 5.4, 8.5)
-    old = member_keys(prior) if prior else {}
-    new = member_keys(st)
+        return e.reject(3, [(f.code, f.detail)])
+    e.passed.append("body-shape")
+    e.body = body
+    # step 4
+    after = tentative_roster(prior, kind, body)
+    old = member_keys(prior["roster"]) if prior else {}
+    new = member_keys(after)
     added = {k for k in new if k not in old}
-    supplied = [cbor_encode(k) for k in key_bytes if k is not None]
-    for i, kb in enumerate(supplied):
-        if kb not in old and kb not in added:
-            r.faults.append(("signature-unattributable", "key %d is not a candidate key" % i))
-    actor_enc = cbor_encode(core["actor"])
+    cand = set(old) | added
     actor_pool = old if prior else new
-    if actor_enc not in actor_pool or actor_enc not in supplied:
-        r.faults.append(("actor-not-signer", "actor is not a member key that signed"))
-    unsigned = added - set(supplied)
-    before_roles, after_roles = roles_by_member(prior), roles_by_member(st)
-    gainers = [x for x, rs in after_roles.items() if rs - before_roles.get(x, set())]
-    xkeys = {m["xid"]: {cbor_encode(k) for k in m["keys"]} for m in st["roster"]}
-    for x in gainers:
-        if not (xkeys[x] & set(supplied)):
-            r.faults.append(("acceptance-member-unsigned", "member %s gains a role, unsigned" % x.hex()[:12]))
-    if unsigned:
-        r.faults.append(("acceptance-key-unsigned", "%d added key(s) unsigned" % len(unsigned)))
+    f4, supplied = check_supplied_keys(e, settled["keys"], pe.sigs, e.sign_digest,
+                                       actor_pool, cand, core["actor"])
+    if len(after) > 256:
+        f4.append(("limit-members", "%d members" % len(after)))
+    for m in after:
+        if len(m["keys"]) > 8:
+            f4.append(("limit-member-keys", "a member has %d keys" % len(m["keys"])))
+        if len(m["roles"]) > 16:
+            f4.append(("limit-member-roles", "a member has %d roles" % len(m["roles"])))
     if prior is None:
         if len(new) > 64:
-            r.faults.append(("limit-founding-keys", "%d keys" % len(new)))
+            f4.append(("limit-founding-keys", "%d keys" % len(new)))
     else:
         if len(added) > 16:
-            r.faults.append(("limit-added-keys", "%d added keys" % len(added)))
+            f4.append(("limit-added-keys", "%d added keys" % len(added)))
         n_old = sum(1 for kb in supplied if kb in old)
         if n_old > 64:
-            r.faults.append(("limit-old-signatures", "%d signatures by old keys" % n_old))
-    # receipt (sec. 9, 9.4)
-    r.receipt = check_receipt(settled, r, prior, st, xid)
-    return r
+            f4.append(("limit-old-signatures", "%d signatures by old keys" % n_old))
+    if f4:
+        return e.reject(4, f4)
+    e.passed.append("signatures")
+    # step 5
+    try:
+        st = apply_entry(prior, kind, body)
+        roster_rules(st)
+    except Fault as f:
+        return e.reject(5, [(f.code, f.detail)])
+    e.state = st
+    e.state_digest = state_digest(st)
+    # step 6: rule and guard are quorum (not implemented); lockout; acceptance
+    f6 = []
+    if oracle in QUORUM_REASONS:
+        e.oracle = oracle
+        f6.append((oracle, "taken from the vector: quorum is not implemented here"))
+    f6 += lockout(st)
+    before_roles = {m["xid"]: set(m["roles"]) for m in prior["roster"]} if prior else {}
+    sup = set(supplied)
+    for m in st["roster"]:
+        if set(m["roles"]) - before_roles.get(m["xid"], set()):
+            if not ({cbor_encode(k) for k in m["keys"]} & sup):
+                f6.append(("acceptance-member-unsigned",
+                           "member %s gains a role, unsigned by a key it holds after" % m["xid"].hex()[:12]))
+    if added - sup:
+        f6.append(("acceptance-key-unsigned", "%d added key(s) unsigned" % len(added - sup)))
+    if f6:
+        e.state = None
+        return e.reject(6, f6)
+    e.assumed_quorum = True
+    # step 7
+    if e.state_digest != body["state"]:
+        e.state = None
+        return e.reject(7, [("state-digest-mismatch", "computed %s, body has %s" % (
+            e.state_digest.hex(), body["state"].hex()))])
+    e.passed.append("state-digest")
+    # step 8
+    e.cause = check_receipt(settled, e, prior, st, xid)
+    if e.cause:
+        e.status = "pending"
+        return e
+    e.passed.append("receipt")
+    e.status = "settled"
+    return e
 
 
-def check_receipt(settled, r, prior, st, xid):
-    """None when the receipt is a settlement record, else its cause."""
+def check_receipt(settled, e, prior, st, xid):
+    """sec. 9, 9.4. None when the receipt is a settlement record."""
     by, t, sig = settled["by"], settled["time"], settled["receipt"]
-    seq = st["seq"]
     if by == "witness":
-        pol = (prior or st)["policy"]
-        key, label = pol["witness"]["key"], "identikey/group/settle/v1"
-    elif by == "exit":
-        # sec. 9.4: admissible on one kind of entry only. The founding
-        # entry is "any other entry". (Which cause name wins when the prior
-        # policy also lacks an exit key is not fixed by the standard.)
-        if r.kind != "group.policy" or prior is None:
+        key = (prior or st)["policy"]["witness"]["key"]
+        label = "identikey/group/settle/v1"
+    else:
+        if e.kind != "group.policy" or prior is None:
+            return "exit-not-admissible"
+        p2, n2 = dict(prior["policy"]), dict(st["policy"])
+        p2.pop("witness")
+        n2.pop("witness")
+        if p2 != n2 or st["grants"] != prior["grants"] or st["roster"] != prior["roster"] \
+                or st["policy"]["witness"] == prior["policy"]["witness"]:
             return "exit-not-admissible"
         if "exit" not in prior["policy"]:
             return "exit-absent"
-        p2 = dict(prior["policy"])
-        n2 = dict(st["policy"])
-        p2.pop("witness")
-        n2.pop("witness")
-        if r.kind != "group.policy" or p2 != n2 or st["grants"] != prior["grants"] \
-                or st["roster"] != prior["roster"] or \
-                st["policy"]["witness"] == prior["policy"]["witness"]:
-            return "exit-not-admissible"
         key, label = prior["policy"]["exit"], "identikey/group/exit/v1"
-    else:
-        return "receipt-by"
-    msg = transcript(label, xid, u64(seq), r.entry_hash, u64(t))
-    r.receipt_transcript, r.receipt_key = msg, key
+    msg = transcript(label, xid, u64(st["seq"]), e.entry_hash, u64(t))
+    e.receipt_transcript = msg
     if verify_strict(key, sig, msg) is not None:
         return "receipt-invalid"
-    if prior is not None and t > r.body["exp"]:
+    if prior is not None and t > e.body["exp"]:
         return "receipt-expired"
     return None
 
 
-def analyse_unreadable(r, prev, xid, key_bytes):
-    """sec. 15 checks 1, 2 and 4. Check 3 (the policy rule) is quorum
-    counting and is not implemented here."""
-    prior = prev.state if prev is not None else None
-    if prior is None:
-        r.faults.append(("unreadable-founding", r.unreadable))
-        return
-    supplied = [cbor_encode(k) for k in key_bytes if k is not None]
-    old = member_keys(prior)
-    if cbor_encode(r.parsed.core["actor"]) not in old or \
-            cbor_encode(r.parsed.core["actor"]) not in supplied:
-        r.faults.append(("unreadable-actor", "proposer is not an old key that signed"))
-    s = r.settled
+def analyse_unreadable(e, settled, xid, prev, oracle):
+    """sec. 15 checks 1 to 4. Check 3 is quorum and is assumed, or taken
+    from the vector."""
+    prior = prev.state
+    pe = e.parsed
+    # check 1 (parent; the sequence is the parent's plus one)
+    if pe.core["parent-hashes"][0] != prev.entry_hash:
+        return e.reject(2.1, [("parent-mismatch", "unreadable entry's parent")])
     seq = prior["seq"] + 1
-    ok = s["by"] == "witness" and verify_strict(
-        prior["policy"]["witness"]["key"], s["receipt"],
-        transcript("identikey/group/settle/v1", xid, u64(seq), r.entry_hash,
-                   u64(s["time"]))) is None
+    # check 2
+    old = member_keys(prior["roster"])
+    f, _ = check_supplied_keys(e, settled["keys"], pe.sigs, e.sign_digest, old, None,
+                               pe.core["actor"])
+    if f:
+        return e.reject(2.2, f)
+    e.passed.append("signatures")
+    # check 3
+    if oracle == "unreadable-not-approved":
+        e.oracle = oracle
+        return e.reject(2.3, [(oracle, "taken from the vector: quorum is not implemented here")])
+    # check 4
+    ok = settled["by"] == "witness" and verify_strict(
+        prior["policy"]["witness"]["key"], settled["receipt"],
+        transcript("identikey/group/settle/v1", xid, u64(seq), e.entry_hash,
+                   u64(settled["time"]))) is None
     if not ok:
-        r.faults.append(("unreadable-unsettled", r.unreadable))
-    elif not any(c.startswith("signature") or c.startswith("key") or c == "parent-mismatch"
-                 or c == "unreadable-actor" for c, _ in r.faults):
-        r.faults.append(("unsupported", "%s (sec. 15 check 3, the policy rule, not evaluated)"
-                         % r.unreadable))
+        return e.reject(2.4, [("unreadable-unsettled", e.unreadable)])
+    e.passed.append("receipt")
+    e.assumed_quorum = True
+    e.status = "established"
+    return e
 
 
 # ---------------------------------------------------------------------------
-# Head (sec. 10) and grant (sec. 11)
+# Bundle (sec. 13) and the order for a bundle (sec. 14.1)
 # ---------------------------------------------------------------------------
 
-def check_head(head, chain, xid, now, nonce, stored):
-    """Returns (faults, head_view)."""
-    faults = []
-    if not isinstance(head, dict) or set(head) != {"seq", "entry", "time", "nonce", "sig"}:
-        return [("bundle-shape", "head malformed")], None
-    seq, t = head["seq"], head["time"]
-    view = {"seq": seq, "entry_hash": head["entry"].hex(), "time": t,
-            "age": max(0, now - t), "current": None}
-    if len(head["nonce"]) != 32 or len(head["entry"]) != 32 or len(head["sig"]) != 64:
-        faults.append(("bundle-shape", "head field length"))
-        return faults, view
-    if seq >= len(chain) or chain[seq].state is None:
-        faults.append(("head-past-chain", "head seq %d, chain ends at %d" % (seq, len(chain) - 1)))
-        return faults, view
-    view["current"] = seq == len(chain) - 1
-    if head["entry"] != chain[seq].entry_hash:
-        faults.append(("head-entry-mismatch", "head names another entry at %d" % seq))
-    key = chain[seq].state["policy"]["witness"]["key"]
-    msg = transcript("identikey/group/head/v1", xid, u64(seq), head["entry"], u64(t),
-                     head["nonce"])
-    if verify_strict(key, head["sig"], msg) is not None:
-        faults.append(("head-signature", "head does not verify under the witness at %d" % seq))
-    if t > now + 60:
-        faults.append(("head-future", "head %d s ahead" % (t - now)))
-    if nonce is not None and head["nonce"] != nonce:
-        faults.append(("head-nonce", "nonce differs"))
-    return faults, view
-
-
-def stored_rollback(stored, chain, bundle):
-    """sec. 10: a verifier refuses a log that does not extend its stored head."""
-    if not isinstance(stored, dict) or not isinstance(stored.get("head"), dict):
-        return None
-    h = stored["head"]
-    s = h.get("seq")
-    if not isinstance(s, int):
-        return None
-    if s >= len(bundle["entries"]):
-        return ("head-rollback", "stored head at %d, log ends at %d" % (s, len(bundle["entries"]) - 1))
-    if s < len(chain) and chain[s].entry_hash is not None and chain[s].entry_hash != h.get("entry"):
-        return ("head-rollback", "stored head at %d names another entry" % s)
+def bundle_shape(b):
+    """sec. 13. None or a description."""
+    if not isinstance(b, dict) or not all(isinstance(k, str) for k in b):
+        return "LogBundle is not a map with text keys"
+    if set(b) - {"v", "entries", "rival", "head"} or not {"v", "entries"} <= set(b):
+        return "LogBundle keys"
+    if not (isinstance(b["v"], int) and b["v"] == 1):
+        return "v is not 1"
+    if not isinstance(b["entries"], list) or not b["entries"]:
+        return "entries empty or not an array"
+    if "rival" in b and (not isinstance(b["rival"], list) or not b["rival"]):
+        return "rival empty or not an array"
+    for s in b["entries"] + b.get("rival", []):
+        if not isinstance(s, dict) or set(s) != {"op", "keys", "by", "time", "receipt"}:
+            return "Settled keys"
+        if not isinstance(s["op"], bytes) or not isinstance(s["keys"], list) or not s["keys"] \
+                or s["by"] not in ("witness", "exit") or not (isinstance(s["time"], int) and
+                                                            0 <= s["time"] < 1 << 64) \
+                or not isinstance(s["receipt"], bytes) or len(s["receipt"]) != 64:
+            return "Settled value"
+    if "head" in b:
+        h = b["head"]
+        if not isinstance(h, dict) or set(h) != {"seq", "entry", "time", "nonce", "sig"}:
+            return "head keys"
+        if not (isinstance(h["seq"], int) and h["seq"] >= 0 and isinstance(h["time"], int)
+                and h["time"] >= 0 and isinstance(h["entry"], bytes) and len(h["entry"]) == 32
+                and isinstance(h["nonce"], bytes) and len(h["nonce"]) == 32
+                and isinstance(h["sig"], bytes) and len(h["sig"]) == 64):
+            return "head value"
     return None
+
+
+def head_faults(h, chain, xid, now, nonce):
+    """sec. 10 for the bundle's head (step 7)."""
+    settled = [e for e in chain if e.status == "settled"]
+    last = len(settled) - 1
+    if h["seq"] > last:
+        return [("head-past-chain", "head at %d, last settled entry %d" % (h["seq"], last))]
+    out = []
+    target = chain[h["seq"]]
+    if h["entry"] != target.entry_hash:
+        out.append(("head-entry-mismatch", "head names another entry"))
+    msg = transcript("identikey/group/head/v1", xid, u64(h["seq"]), h["entry"], u64(h["time"]),
+                     h["nonce"])
+    if verify_strict(target.state["policy"]["witness"]["key"], h["sig"], msg) is not None:
+        out.append(("head-signature", "head does not verify under the witness at its sequence"))
+    if h["time"] > now + 60:
+        out.append(("head-future", "head %d s ahead" % (h["time"] - now)))
+    if nonce is not None and h["nonce"] != nonce:
+        out.append(("head-nonce", "nonce differs"))
+    return out
 
 
 GRANT_KEYS = {"v", "group", "holder", "scope", "nbf", "exp", "head_age", "salt"}
 
 
-def check_grant(gb, xid):
-    """Shape and digest of a grant body (sec. 11). Returns (fault, digest, body)."""
+def grant_faults(gb, xid):
+    """sec. 11 body rules. Returns (set of refusals, digest, body)."""
     digest = sha256(transcript("identikey/group/grant/v1", gb))
     try:
         g, canon = is_canonical(gb)
     except CborError:
-        return "grant-encoding", digest, None
-    if not canon:
-        return "grant-encoding", digest, g
+        return {"grant-encoding"}, digest, None
+    if not canon or depth(g) > MAX_DEPTH:
+        return {"grant-encoding"}, digest, g
+    out = set()
     if not isinstance(g, dict):
-        return "grant-shape", digest, g
-    if set(g) - GRANT_KEYS:
-        return "grant-unknown-key", digest, g
-    if GRANT_KEYS - set(g):
-        return "grant-shape", digest, g
+        return {"grant-shape"}, digest, g
+    if any(k not in GRANT_KEYS for k in g):
+        out.add("grant-unknown-key")
+    if any(k not in g for k in GRANT_KEYS):
+        out.add("grant-shape")
+        return out, digest, g
     if g["v"] != 1:
-        return "grant-version", digest, g
+        out.add("grant-version")
     for k in ("nbf", "exp", "head_age"):
         if not (isinstance(g[k], int) and 0 <= g[k] < 1 << 64):
-            return "grant-shape", digest, g
+            out.add("grant-shape")
     if not isinstance(g["group"], bytes) or not isinstance(g["salt"], bytes):
-        return "grant-shape", digest, g
-    if len(g["group"]) != 32 or len(g["salt"]) != 16:
-        return "grant-length", digest, g
+        out.add("grant-shape")
+    else:
+        if len(g["group"]) != 32 or len(g["salt"]) != 16:
+            out.add("grant-length")
+        elif g["group"] != xid:
+            out.add("grant-group")
     if not (isinstance(g["holder"], dict) and all(isinstance(k, str) for k in g["holder"])):
-        return "grant-shape", digest, g
+        out.add("grant-shape")
     sc = g["scope"]
     if not (isinstance(sc, dict) and all(isinstance(k, str) for k in sc)
             and isinstance(sc.get("kind"), str)):
-        return "grant-shape", digest, g
-    if g["head_age"] < 1:
-        return "grant-head-age-zero", digest, g
-    if g["group"] != xid:
-        return "grant-group", digest, g
-    return None, digest, g
+        out.add("grant-shape")
+    if isinstance(g["head_age"], int) and g["head_age"] == 0:
+        out.add("grant-head-age-zero")
+    return out, digest, g
+
+
+class Outcome:
+    pass
+
+
+def rec_encode(rec):
+    return cbor_encode(rec)
+
+
+def evaluate(inp, xid, oracle_seq, oracle_reason, distrust):
+    """sec. 14.1 for one call. distrust: set of keys ('rival', i) or
+    ('chain', pos) whose assumed quorum is treated as not met."""
+    o = Outcome()
+    o.chain, o.rivals, o.assumed, o.oracle_used = [], [], [], False
+    now = inp["now"]
+    nonce = bytes.fromhex(inp["nonce"]) if inp["nonce"] else None
+    rec = {"v": 1}
+    if inp["stored"]:
+        rec = cbor_decode(bytes.fromhex(inp["stored"]))
+    rec0 = dict(rec)
+
+    def finish(verdict, **kw):
+        o.verdict = verdict
+        for k, v in kw.items():
+            setattr(o, k, v)
+        for k in ("seq", "reasons", "cause", "entries", "state_digest", "entry_hash", "head"):
+            if not hasattr(o, k):
+                setattr(o, k, None)
+        return o
+
+    def pred_digest(seq):
+        if seq is None or seq < 1 or seq - 1 >= len(o.chain):
+            return None
+        p = o.chain[seq - 1]
+        return p.state_digest.hex() if p.status == "settled" else None
+
+    def governs(r):
+        c, u = r.get("conflict"), r.get("unsupported")
+        if c is None and u is None:
+            return None
+        o.stored = r
+        if u is not None and (c is None or u <= c["seq"]):
+            return finish("reject", seq=u, reasons=["unsupported"], state_digest=pred_digest(u))
+        return finish("conflict", seq=c["seq"], entries=[x.hex() for x in c["entries"]],
+                      state_digest=pred_digest(c["seq"]))
+
+    # step 1
+    raw = bytes.fromhex(inp["bundle"]) if all(ch in "0123456789abcdef" for ch in inp["bundle"]) \
+        and len(inp["bundle"]) % 2 == 0 else b"\xff"
+    why = None
+    bundle = None
+    if inp.get("cap") is not None and len(raw) > inp["cap"]:
+        why = "bundle-too-large"
+    else:
+        try:
+            bundle, canon = is_canonical(raw)
+            if not canon or depth(bundle) > MAX_DEPTH:
+                why = "bundle-encoding"
+            elif bundle_shape(bundle):
+                why = "bundle-shape"
+        except CborError:
+            why = "bundle-encoding"
+    o.bundle = bundle if why is None else None
+    if why:
+        o.stored = rec0
+        return governs(rec) or finish("reject", reasons=[why])
+    # step 2: the chain
+    prev = None
+    stop = None
+    for i, s in enumerate(bundle["entries"]):
+        orc = oracle_reason if oracle_seq == i else None
+        e = analyse(s, i, xid, prev, orc)
+        if e.oracle:
+            o.oracle_used = True
+        if e.status == "established" and ("chain", i) in distrust:
+            e.status, e.step, e.faults = "rejected", 2.3, [("unreadable-not-approved", "assumed")]
+        o.chain.append(e)
+        if e.status != "settled":
+            stop = e
+            break
+        prev = e
+    settled = [e for e in o.chain if e.status == "settled"]
+    if stop is not None and stop.status == "established":
+        o.assumed.append(("chain", stop.pos))
+    if stop is not None and stop.status == "rejected":
+        o.stored = rec0
+        return governs(rec) or finish("reject", seq=stop.pos, reasons=stop.reasons(),
+                                      step=stop.step)
+    all_settled = stop is None
+    # rivals (sec. 13)
+    by_hash = {e.entry_hash: e for e in settled}
+    for j, s in enumerate(bundle.get("rival", [])):
+        try:
+            v = cbor_decode(s["op"])
+            subj = v.value[0] if isinstance(v.value, list) else v
+            ph = subj.value.value["parent-hashes"]
+            parent = by_hash.get(ph[0]) if isinstance(ph, list) and len(ph) == 1 else None
+        except Exception:
+            parent = None
+        if parent is None:
+            o.rivals.append((j, None, None))
+            continue
+        seq = parent.pos + 1
+        r = analyse(s, seq, xid, parent)
+        if seq < len(o.chain) and r.entry_hash == o.chain[seq].entry_hash:
+            o.rivals.append((j, seq, None))   # the chain's own entry: ignored
+            continue
+        if r.status in ("settled", "established"):
+            o.assumed.append(("rival", j))
+            if ("rival", j) in distrust:
+                r.status = "rejected"
+        o.rivals.append((j, seq, r))
+    srivals = [(seq, r) for _, seq, r in o.rivals if r is not None and r.status == "settled"]
+    urivals = [(seq, r) for _, seq, r in o.rivals if r is not None and r.status == "established"]
+    # step 3: merge findings
+    bys = {}
+    for e in settled:
+        bys.setdefault(e.pos, set()).add(e.entry_hash)
+    for seq, r in srivals:
+        bys.setdefault(seq, set()).add(r.entry_hash)
+    conflicts = sorted((s, sorted(h)[:2]) for s, h in bys.items() if len(h) >= 2)
+    unsup = [stop.pos] if stop is not None and stop.status == "established" else []
+    unsup += [s for s, _ in urivals]
+    o.found_conflict = conflicts[0] if conflicts else None
+    o.found_unsupported = min(unsup) if unsup else None
+    rec = dict(rec)
+    if o.found_conflict:
+        s, pair = o.found_conflict
+        if "conflict" not in rec or s < rec["conflict"]["seq"]:
+            rec["conflict"] = {"seq": s, "entries": pair}
+    if o.found_unsupported is not None:
+        if "unsupported" not in rec or o.found_unsupported < rec["unsupported"]:
+            rec["unsupported"] = o.found_unsupported
+    # step 4
+    g = governs(rec)
+    if g:
+        return g
+    o.stored = rec0
+    # step 5
+    if stop is not None and stop.status == "pending":
+        if any(seq == stop.pos for seq, _ in srivals):
+            return finish("reject", seq=stop.pos, reasons=["sibling-settled"])
+    extending = [r for seq, r in srivals if all_settled and seq == len(o.chain)]
+    ext = extending[0] if len(extending) == 1 else None
+    # step 6
+    if "tip" in rec:
+        t = rec["tip"]
+        have = (t["seq"] < len(o.chain) and o.chain[t["seq"]].status == "settled"
+                and o.chain[t["seq"]].entry_hash == t["entry"]) or \
+            (ext is not None and ext.pos == t["seq"] and ext.entry_hash == t["entry"])
+        if not have:
+            return finish("reject", reasons=["tip-rollback"])
+    elif "head" in rec:
+        h = rec["head"]
+        if not (h["seq"] < len(o.chain) and o.chain[h["seq"]].status == "settled"
+                and o.chain[h["seq"]].entry_hash == h["entry"]):
+            return finish("reject", reasons=["head-rollback"])
+    # step 7
+    head = bundle.get("head")
+    view = None
+    if head is not None:
+        hf = head_faults(head, o.chain, xid, now, nonce)
+        if hf:
+            return finish("reject", reasons=[c for c, _ in hf])
+        current = all_settled and ext is None and head["seq"] == len(o.chain) - 1
+        view = {"seq": head["seq"], "entry_hash": head["entry"].hex(), "time": head["time"],
+                "age": max(0, now - head["time"]), "current": current}
+    # step 8
+    new = dict(rec0)
+    if head is not None:
+        sh = new.get("head")
+        if sh is None or (head["seq"], head["time"]) > (sh["seq"], sh["time"]):
+            new["head"] = {"seq": head["seq"], "entry": head["entry"], "time": head["time"]}
+    if all_settled:
+        tip = ext if ext is not None else o.chain[-1]
+    else:
+        tip = o.chain[stop.pos - 1] if stop.pos > 0 else None
+    if tip is not None and ("tip" not in new or tip.pos > new["tip"]["seq"]):
+        new["tip"] = {"seq": tip.pos, "entry": tip.entry_hash}
+    o.stored = new
+    o.ext = ext
+    if all_settled:
+        last = o.chain[-1]
+        return finish("accept", seq=last.pos, entry_hash=last.entry_hash.hex(),
+                      state_digest=last.state_digest.hex(), head=view)
+    return finish("pending", seq=stop.pos, cause=stop.cause,
+                  state_digest=(o.chain[stop.pos - 1].state_digest.hex() if stop.pos else None),
+                  head=view)
+
+
+def grant_result(o, inp, xid):
+    """sec. 11 and the refusal names of sec. 17.1."""
+    if not inp["grant"]:
+        return None, None
+    gb = bytes.fromhex(inp["grant"])
+    if o.verdict == "pending":
+        return {"live": False, "reasons": {"log-pending"}}, None
+    if o.verdict == "conflict":
+        return {"live": False, "reasons": {"group-conflict"}}, None
+    if o.verdict == "reject":
+        return {"live": False, "reasons": {"group-unsupported" if o.reasons == ["unsupported"]
+                                           else "log-rejected"}}, None
+    f, digest, g = grant_faults(gb, xid)
+    if not f:
+        head = o.bundle.get("head")
+        if head is None:
+            f.add("grant-no-head")
+        else:
+            if not o.head["current"]:
+                f.add("grant-head-behind")
+            st = o.chain[head["seq"]].state
+            if digest not in st["grants"]:
+                f.add("grant-not-standing")
+            if o.head["age"] > g["head_age"]:
+                f.add("grant-head-too-old")
+        if not (g["nbf"] <= g["exp"] and g["nbf"] <= inp["now"] <= g["exp"]):
+            f.add("grant-window")
+    if f:
+        return {"live": False, "reasons": f}, digest
+    return {"live": True, "digest": digest.hex()}, digest
 
 
 # ---------------------------------------------------------------------------
-# Reasons this script can find itself. Anything else is verdict logic.
+# Comparison with a step's expectation
 # ---------------------------------------------------------------------------
 
-DETECTABLE = {
-    "xid-mismatch", "entry-encoding", "entry-elided", "entry-assertion",
-    "entry-core", "entry-parents", "entry-unsigned", "entry-too-large",
-    "body-encoding", "kind-position", "signature-order", "signature-repeated",
-    "signature-algorithm", "signature-invalid", "signature-unattributable",
-    "key-repeated", "actor-not-signer", "key-weak", "key-not-a-point",
-    "key-non-canonical", "key-tagged-form", "key-ed25519-map", "key-length",
-    "parent-mismatch", "state-digest-mismatch", "roster-no-change",
-    "roster-set-and-drop", "roster-drop-absent", "roster-set-unchanged",
-    "roster-key-moved", "keep-not-standing", "delegate-standing",
-    "revoke-not-standing", "no-op", "key-shared", "witness-is-member-key",
-    "exit-is-member-key", "exit-is-witness", "lockout-no-holder",
-    "lockout-k-zero", "lockout-k-above-holders", "lockout-over-48",
-    "limit-member-keys", "limit-founding-keys", "limit-added-keys",
-    "limit-old-signatures", "mechanism-unknown", "threshold-form",
-    "shape-type", "shape-unknown-key", "shape-missing-key", "shape-length",
-    "shape-unsorted", "shape-duplicate", "shape-empty-required",
-    "shape-empty-optional", "shape-role", "shape-version",
-    "acceptance-member-unsigned", "acceptance-key-unsigned",
-    "unsupported", "unreadable-unsettled",
-    "head-past-chain", "head-entry-mismatch", "head-signature", "head-future",
-    "head-nonce", "bundle-shape", "head-rollback",
-}
-# Receipt causes (pending) this script can find.
-DETECTABLE_CAUSES = {"receipt-invalid", "receipt-expired", "exit-not-admissible",
-                     "exit-absent"}
-NOT_IMPLEMENTED = {
-    "rule-not-met": "quorum counting (sec. 8) is not implemented",
-    "guard-not-met": "the role and key guard (sec. 8.3) is not implemented",
-    "rule-absent": "rule lookup for the kind (sec. 8) is part of quorum, not implemented",
-    "unreadable-not-approved": "sec. 15 check 3 (policy rule) is quorum counting",
-    "sibling-settled": "sibling selection (sec. 9) is verdict logic",
-}
+def compare(o, exp, inp, xid):
+    """Returns a list of (check, ok, detail)."""
+    out = []
+    ev = exp["verdict"]
+    mine = "%s seq=%s %s" % (o.verdict, o.seq, ",".join(o.reasons or []) or o.cause or "")
+    want = "%s seq=%s %s" % (ev, exp.get("seq"), exp.get("reason") or exp.get("cause") or "")
+    ok = o.verdict == ev and o.seq == exp.get("seq")
+    if ok and ev == "reject":
+        ok = exp["reason"] in (o.reasons or [])
+    if ok and ev == "pending":
+        ok = o.cause == exp["cause"]
+    if ok and ev == "conflict":
+        ok = o.entries == exp["entries"]
+    out.append(("verdict", ok, "computed %s; vector %s" % (mine, want)))
+    vals = []
+    if ev == o.verdict:
+        if ev in ("accept", "pending", "conflict") or exp.get("reason") == "unsupported":
+            vals.append(("state_digest", o.state_digest, exp.get("state_digest")))
+        if ev == "accept":
+            vals.append(("entry_hash", o.entry_hash, exp["entry_hash"]))
+        if ev in ("accept", "pending"):
+            vals.append(("head", o.head, exp["head"]))
+    bad = [(n, a, b) for n, a, b in vals if a != b]
+    if vals:
+        out.append(("expect-values", not bad,
+                    "; ".join("%s computed %r, vector %r" % x for x in bad) or
+                    ", ".join(n for n, _, _ in vals)))
+    gr, _ = grant_result(o, inp, xid)
+    eg = exp.get("grant")
+    if gr is not None or eg is not None:
+        if gr is None or eg is None:
+            ok = gr == eg
+        elif eg.get("live"):
+            ok = gr.get("live") and gr["digest"] == eg["digest"]
+        else:
+            ok = (not gr.get("live")) and eg["reason"] in gr["reasons"]
+        out.append(("grant", ok, "computed %r; vector %r" % (
+            gr if gr is None or gr.get("live") else sorted(gr["reasons"]), eg)))
+    mine_rec = rec_encode(o.stored).hex()
+    out.append(("stored-record", mine_rec == exp["stored"],
+                "computed %s; vector %s" % (describe_rec(o.stored), describe_rec(
+                    cbor_decode(bytes.fromhex(exp["stored"]))))))
+    return out
+
+
+def describe_rec(r):
+    parts = []
+    if "head" in r:
+        parts.append("head@%d/%s/t%d" % (r["head"]["seq"], r["head"]["entry"].hex()[:8], r["head"]["time"]))
+    if "tip" in r:
+        parts.append("tip@%d/%s" % (r["tip"]["seq"], r["tip"]["entry"].hex()[:8]))
+    if "conflict" in r:
+        parts.append("conflict@%d[%s]" % (r["conflict"]["seq"],
+                                          ",".join(x.hex()[:8] for x in r["conflict"]["entries"])))
+    if "unsupported" in r:
+        parts.append("unsupported@%d" % r["unsupported"])
+    return "{" + " ".join(parts) + "}"
 
 
 # ---------------------------------------------------------------------------
@@ -1241,388 +1594,80 @@ NOT_IMPLEMENTED = {
 # ---------------------------------------------------------------------------
 
 class Results:
-    def __init__(self, verbose):
+    def __init__(self):
         self.rows = []  # (file, case, check, status, detail)
-        self.verbose = verbose
 
     def add(self, f, case, check, status, detail=""):
         self.rows.append((f, case, check, status, detail))
 
 
-def hx(b):
-    return b.hex() if isinstance(b, bytes) else b
-
-
-def first_fault_index(chain):
-    for r in chain:
-        if r.faults:
-            return r.index
-    return None
-
-
-def run_step(R, fname, cname, step, inter_ctx):
+def run_step(R, fname, cname, step):
     inp, exp = step["input"], step["expect"]
     xid = bytes.fromhex(inp["xid"])
-    now, nonce = inp["now"], (bytes.fromhex(inp["nonce"]) if inp["nonce"] else None)
-    verdict = exp["verdict"]
-    reason = exp.get("reason") or exp.get("cause")
-    eseq = exp.get("seq")
     add = lambda check, status, detail="": R.add(fname, cname, check, status, detail)
-
-    # The stored record (sec. 14, format in sec. 17). A stored conflict or
-    # unsupported finding governs whatever bundle is given (sec. 9.3, 15).
-    stored = None
-    if inp["stored"]:
-        try:
-            stored, sc = is_canonical(bytes.fromhex(inp["stored"]))
-            add("stored-cbor", "pass" if sc else "fail",
-                "" if sc else "stored record is not deterministic CBOR")
-        except CborError as x:
-            add("stored-cbor", "fail", "stored record does not decode: %s" % x)
-    governed = False
-    if isinstance(stored, dict):
-        if verdict == "reject" and reason == "unsupported" and stored.get("unsupported") == eseq:
-            add("verdict-fault", "pass", "unsupported at %d from the stored record" % eseq)
-            governed = True
-        if verdict == "conflict" and isinstance(stored.get("conflict"), dict):
-            sc = stored["conflict"]
-            ok = sc.get("seq") == eseq and [hx(x) for x in sc.get("entries", [])] == exp["entries"]
-            add("verdict-fault", "pass" if ok else "fail",
-                "conflict at %d from the stored record" % eseq if ok else
-                "stored conflict %r differs from the expected one" % sc)
-            governed = True
-
-    # bundle CBOR (sec. 13 is dCBOR)
-    try:
-        bundle, canon = is_canonical(bytes.fromhex(inp["bundle"]))
-    except (CborError, ValueError) as x:
-        bundle, canon = None, False
-        if verdict == "reject" and reason == "bundle-shape" or governed:
-            add("bundle-cbor", "pass", "bundle is not CBOR (%s); the case does not need it" % x)
-        else:
-            add("bundle-cbor", "fail", "bundle does not decode: %s" % x)
-        return
-    add("bundle-cbor", "pass" if canon else "fail",
-        "" if canon else "bundle is not deterministic CBOR")
-    if not (isinstance(bundle, dict) and bundle.get("v") == 1 and
-            isinstance(bundle.get("entries"), list) and bundle["entries"] and
-            set(bundle) <= {"v", "entries", "rival", "head"}):
-        if verdict == "reject" and reason == "bundle-shape":
-            add("verdict-fault", "pass", "bundle-shape found")
-        else:
-            add("bundle-shape", "fail", "bundle does not have the sec. 13 shape")
-        return
-
-    # chain
-    chain = []
-    prev = None
-    for i, s in enumerate(bundle["entries"]):
-        r = analyse_entry(s, i, xid, prev)
-        chain.append(r)
-        if r.faults or r.state is None:
-            break
-        prev = r
-    inter_ctx["chain"], inter_ctx["bundle"] = chain, bundle
-    ff = first_fault_index(chain)
-    pend = next((r.index for r in chain if not r.faults and r.receipt), None)
-
-    # which entries must be clean
-    if verdict == "accept":
-        clean_upto = len(bundle["entries"])
-    elif verdict in ("reject", "pending") and eseq is not None:
-        clean_upto = eseq
-    elif verdict == "conflict":
-        clean_upto = min(len(bundle["entries"]), eseq + 1)
-    else:
-        clean_upto = len(bundle["entries"])
-
-    # per-entry checks over the entries that must be clean
-    for r in chain[:clean_upto]:
-        tag = "entry %d" % r.index
-        if r.index >= clean_upto:
-            break
-        if r.faults:
-            codes = ", ".join("%s (%s)" % c for c in r.faults)
-            add("entry-valid", "fail", "%s: unexpected %s" % (tag, codes))
-            continue
-        add("signed-entry-bytes", "pass", tag + ": sec. 4.3 rebuild equals the bytes")
-        add("signatures", "pass", "%s: %d strict signature(s) over sign_digest" % (tag, len(r.sig_ok)))
-        if r.index == 0:
-            add("xid", "pass", "XID recomputed from the founding entry bytes")
-        else:
-            add("chain-linkage", "pass", tag + ": seq and parent hash")
-        add("body-shape", "pass", tag)
-        add("state-digest", "pass", tag + ": replayed state digest equals body.state")
-        if r.receipt is None:
-            add("receipt", "pass", tag + " (" + r.settled["by"] + ")")
-        elif verdict == "reject" and eseq is None:
-            add("receipt", "not checked", "%s: no settlement record (%s); the case is a head or "
-                "bundle rejection" % (tag, r.receipt))
-        elif not (verdict == "pending" and r.index == eseq):
-            add("receipt", "fail", "%s: receipt is not a settlement record: %s" % (tag, r.receipt))
-    if verdict == "accept" and len(chain) < len(bundle["entries"]):
-        pass  # reported above as a fault at the last analysed entry
-
-    # the entry the case names
-    if verdict == "reject":
-        r = chain[eseq] if eseq is not None and eseq < len(chain) else None
-        if eseq is None or governed:
-            pass  # head, bundle or stored-record rejection
-        elif reason in NOT_IMPLEMENTED:
-            extra = (" (this script found: %s)" % ", ".join(c for c, _ in r.faults)) if r and r.faults else ""
-            add("verdict-fault", "not checked", "%s at %d: %s%s" % (reason, eseq, NOT_IMPLEMENTED[reason], extra))
-            if r and not r.faults:
-                check_entry_clean_parts(add, r)
-        elif reason in DETECTABLE:
-            codes = [c for c, _ in r.faults] if r else []
-            where = ""
-            if reason not in codes and reason == "unsupported":
-                # sec. 13: an established unreadable rival is reported as unsupported
-                for rv in bundle.get("rival", []):
-                    rr, rs = analyse_rival(rv, chain, xid)
-                    if rr is not None and rs == eseq and "unsupported" in [c for c, _ in rr.faults]:
-                        codes, where = ["unsupported"], " (in rival)"
-                        break
-            if reason in codes:
-                others = [c for c in codes if c != reason]
-                add("verdict-fault", "pass", "%s at %d%s%s" % (
-                    reason, eseq, where, ("; also found " + ", ".join(others)) if others else ""))
+    oseq, oreason = None, None
+    if exp["verdict"] == "reject" and exp["reason"] in QUORUM_REASONS | {"unreadable-not-approved"}:
+        oseq, oreason = exp["seq"], exp["reason"]
+    a = evaluate(inp, xid, oseq, oreason, set())
+    # per-entry categories
+    seen = set()
+    for e in a.chain + [r for _, _, r in a.rivals if r is not None]:
+        for cat in e.passed:
+            add(cat, "pass", "entry %d%s" % (e.pos, " (rival)" if e not in a.chain else ""))
+    res = compare(a, exp, inp, xid)
+    if all(ok for _, ok, _ in res):
+        for check, ok, detail in res:
+            if a.oracle_used and check in ("verdict", "stored-record"):
+                add(check, "not checked", "agrees, given the vector's %s at %s (quorum is "
+                    "not implemented): %s" % (oreason, oseq, detail))
             else:
-                add("verdict-fault", "fail", "expected %s at %d, found %s" % (
-                    reason, eseq, ", ".join("%s (%s)" % c for c in r.faults) if r and r.faults
-                    else "nothing" if r else "no entry analysed there"))
-        elif reason is not None:
-            add("verdict-fault", "not checked", "reason %s is not one this script detects" % reason)
-        if reason == "unsupported" and eseq and eseq - 1 < len(chain) and chain[eseq - 1].state:
-            want = exp.get("state_digest")
-            got = chain[eseq - 1].state_digest.hex()
-            add("expect-values", "pass" if want == got else "fail",
-                "predecessor state digest" if want == got else
-                "predecessor state digest: computed %s, vector %s" % (got, want))
-    elif verdict == "pending":
-        r = chain[eseq] if eseq < len(chain) else None
-        if r is None:
-            add("verdict-fault", "fail", "no entry at %d" % eseq)
-        elif r.faults:
-            add("verdict-fault", "fail", "pending entry %d has faults: %s" % (
-                eseq, ", ".join("%s (%s)" % c for c in r.faults)))
-        elif reason in DETECTABLE_CAUSES:
-            add("verdict-fault", "pass" if r.receipt == reason else "fail",
-                "cause %s at %d" % (reason, eseq) if r.receipt == reason else
-                "expected cause %s at %d, computed %s" % (reason, eseq, r.receipt))
-        else:
-            add("verdict-fault", "not checked", "cause %s" % reason)
-        if r is not None and not r.faults:
-            want = exp.get("state_digest")
-            got = chain[eseq - 1].state_digest.hex() if eseq > 0 else None
-            add("expect-values", "pass" if want == got else "fail",
-                "predecessor state digest" if want == got else
-                "predecessor state digest: computed %s, vector %s" % (got, want))
-    elif verdict == "conflict":
-        hashes = set()
-        if eseq < len(chain) and not chain[eseq].faults and chain[eseq].receipt is None:
-            hashes.add(chain[eseq].entry_hash.hex())
-        for rv in bundle.get("rival", []):
-            rr, rs = analyse_rival(rv, chain, xid)
-            if rr is not None and rs == eseq and not rr.faults and rr.receipt is None:
-                hashes.add(rr.entry_hash.hex())
-        want = set(exp["entries"])
-        if (hashes == want) or (governed and hashes <= want):
-            if hashes:
-                add("verdict-fault", "pass", "settled entries at %d: %d of the 2 conflict hashes "
-                    "recomputed from this bundle" % (eseq, len(hashes)))
-        else:
-            add("verdict-fault", "fail", "settled hashes at %d %s not within %s" % (eseq, hashes, want))
-        if exp.get("state_digest") is not None and eseq - 1 < len(chain) and chain[eseq - 1].state:
-            got = chain[eseq - 1].state_digest.hex()
-            add("expect-values", "pass" if got == exp["state_digest"] else "fail",
-                "predecessor state digest" + ("" if got == exp["state_digest"] else
-                                              ": computed %s, vector %s" % (got, exp["state_digest"])))
-
-    # accept: last entry, state digest
-    if verdict == "accept":
-        last = chain[-1]
-        if len(chain) == len(bundle["entries"]) and not last.faults and last.state:
-            ok = (last.index == eseq and last.entry_hash.hex() == exp["entry_hash"] and
-                  last.state_digest.hex() == exp["state_digest"])
-            add("expect-values", "pass" if ok else "fail",
-                "seq, entry_hash and state_digest of the last entry" if ok else
-                "computed seq %d entry_hash %s state %s; vector %s %s %s" % (
-                    last.index, last.entry_hash.hex(), last.state_digest.hex(),
-                    eseq, exp["entry_hash"], exp["state_digest"]))
-        # rivals: a rival that this script finds valid and settled should
-        # have produced a conflict; one rejected only by quorum is unknown.
-        for rv in bundle.get("rival", []):
-            check_rival_in_accept(add, rv, chain, xid)
-
-    # head, and the stored head (sec. 10: refuse a log that does not extend it)
-    rb = stored_rollback(stored, chain, bundle)
-    hfaults, view = [], None
-    if "head" in bundle:
-        hfaults, view = check_head(bundle["head"], chain, xid, now, nonce, inp["stored"])
-    allf = hfaults + ([rb] if rb else [])
-    codes = [c for c, _ in allf]
-    if verdict == "reject" and eseq is None and not governed:
-        if reason in codes:
-            add("verdict-fault", "pass", "%s found" % reason)
-            if "head" in bundle and not hfaults:
-                add("head", "pass", "head transcript and signature (sec. 10)")
-        elif reason in DETECTABLE:
-            add("verdict-fault", "fail", "expected %s, found %s" % (reason, codes or "nothing"))
-        else:
-            add("verdict-fault", "not checked", "reason %s is verdict logic" % reason)
-    elif hfaults and verdict in ("accept", "pending"):
-        add("head", "fail", "; ".join("%s (%s)" % f for f in hfaults))
-    elif "head" in bundle and not hfaults:
-        add("head", "pass", "head transcript and signature (sec. 10)")
-        eh = exp.get("head")
-        if eh is not None:
-            same = eh == view
-            add("expect-values", "pass" if same else "fail",
-                "head view" if same else "head view: computed %r, vector %r" % (view, eh))
-    elif "head" in bundle:
-        add("head", "not checked", "head faults %s in a %s case" % (codes, verdict))
-    if rb and verdict in ("accept", "pending"):
-        add("head", "fail", "the log does not extend the stored head, yet the case expects %s" % verdict)
-
-    # grant
-    if inp["grant"]:
-        run_grant(add, inp, exp, chain, bundle, xid, now, verdict)
-
-
-def check_entry_clean_parts(add, r):
-    add("signatures", "pass", "entry %d: signatures verify (fault is elsewhere)" % r.index)
-    add("state-digest", "pass" if r.state is not None else "not checked",
-        "entry %d: replayed state digest equals body.state" % r.index)
-
-
-def analyse_rival(rv, chain, xid):
-    """sec. 13: a rival is checked against the state at its sequence's
-    predecessor. Its sequence is found from its one parent hash."""
-    try:
-        v = cbor_decode(rv["op"])
-        subj = v.value[0] if isinstance(v.value, list) else v
-        core = subj.value.value
-        ph = core["parent-hashes"]
-        parent = ph[0] if len(ph) == 1 else None
-    except Exception:
-        return None, None
-    for k, r in enumerate(chain):
-        if r.state is not None and parent == r.entry_hash:
-            return analyse_entry(rv, k + 1, xid, r), k + 1
-    return None, None
-
-
-def check_rival_in_accept(add, rv, chain, xid):
-    rr, seq = analyse_rival(rv, chain, xid)
-    if rr is None:
-        add("rival", "pass", "rival is not a signed entry whose parent is in the chain; ignored")
-    elif seq < len(chain) and rr.entry_hash == chain[seq].entry_hash:
-        add("rival", "pass", "rival at %d is the chain's own entry, ignored" % seq)
-    elif rr.faults or rr.receipt:
-        add("rival", "pass", "rival at %d fails (%s), ignored" % (
-            seq, ", ".join(c for c, _ in rr.faults) or rr.receipt))
-    elif seq >= len(chain):
-        add("rival", "pass", "rival at %d has no chain entry to compete with; ignored "
-            "(sec. 13 defines a rival only beside a chain entry)" % seq)
-    else:
-        add("rival", "not checked", "rival at %d passes every check here; its rejection must "
-            "come from quorum or guard logic not implemented" % seq)
-
-
-def run_grant(add, inp, exp, chain, bundle, xid, now, verdict):
-    gb = bytes.fromhex(inp["grant"])
-    fault, digest, g = check_grant(gb, xid)
-    eg = exp.get("grant")
-    if eg is None:
-        add("grant", "not checked", "grant body given, no grant result expected")
-        return
-    if eg.get("live"):
-        ok = fault is None and digest.hex() == eg["digest"]
-        add("grant", "pass" if ok else "fail",
-            "grant digest (sec. 11)" if ok else "grant: fault %s, digest %s vs %s" % (
-                fault, digest.hex(), eg["digest"]))
-        if verdict == "accept" and chain[-1].state is not None:
-            st = chain[-1].state
-            ok2 = digest in st["grants"] and g["nbf"] <= now <= g["exp"] and g["nbf"] <= g["exp"]
-            add("grant", "pass" if ok2 else "fail", "grant standing in the replayed state and in window"
-                if ok2 else "grant not standing or out of window in the replayed state")
-        return
-    why = eg.get("reason")
-    if why in ("grant-encoding", "grant-unknown-key", "grant-shape", "grant-version",
-               "grant-length", "grant-group", "grant-head-age-zero"):
-        add("verdict-fault", "pass" if fault == why else "fail",
-            "grant %s" % why if fault == why else "grant: expected %s, found %s" % (why, fault))
-        return
-    if fault is not None:
-        add("verdict-fault", "fail", "grant: expected %s, shape check found %s" % (why, fault))
-        return
-    if why == "grant-not-standing" and verdict == "accept" and chain[-1].state:
-        add("verdict-fault", "pass" if digest not in chain[-1].state["grants"] else "fail",
-            "grant digest is not in the replayed state")
-        return
-    if why == "grant-window":
-        okw = not (g["nbf"] <= g["exp"] and g["nbf"] <= now <= g["exp"])
-        add("verdict-fault", "pass" if okw else "fail", "grant window (sec. 11)")
-        return
-    if why == "grant-head-too-old" and "head" in bundle:
-        age = max(0, now - bundle["head"]["time"])
-        add("verdict-fault", "pass" if age > g["head_age"] else "fail",
-            "head age %d vs head_age %d" % (age, g["head_age"]))
-        return
-    if why == "grant-no-head":
-        add("verdict-fault", "pass" if "head" not in bundle else "fail", "no head in bundle")
-        return
-    if why == "grant-head-behind" and "head" in bundle:
-        add("verdict-fault", "pass" if bundle["head"]["seq"] < len(chain) - 1 else "fail",
-            "head is behind the last entry")
-        return
-    add("grant", "not checked", "grant body shape and digest computed; refusal %s is verdict "
-        "logic (stored record) not implemented" % why)
+                add(check, "pass", detail)
+        return a
+    if a.assumed:
+        b = evaluate(inp, xid, oseq, oreason, set(a.assumed))
+        resb = compare(b, exp, inp, xid)
+        if all(ok for _, ok, _ in resb):
+            for (check, ok, detail) in res:
+                if ok:
+                    add(check, "pass", detail)
+                else:
+                    add(check, "not checked", "the vector's result needs %s to fail quorum, "
+                        "which is not checked here (with quorum assumed met: %s)" % (
+                            ", ".join("%s %s" % x for x in a.assumed), detail))
+            return a
+    for check, ok, detail in res:
+        add(check, "pass" if ok else "fail", detail)
+    return a
 
 
 # ---------------------------------------------------------------------------
 # Intermediates
 # ---------------------------------------------------------------------------
 
-def check_intermediates(R, fname, case, ctx):
+def check_intermediates(R, fname, case, a):
     inter = case.get("intermediate") or {}
-    if not inter:
+    if not inter or a is None:
         return
-    chain, bundle = ctx.get("chain"), ctx.get("bundle")
+    chain, bundle = a.chain, a.bundle
     step = case["steps"][0]
     xid = bytes.fromhex(step["input"]["xid"])
-    now = step["input"]["now"]
-    # Unsuffixed entry values refer to the last entry of the bundle (the
-    # vector format does not say; see the report).
+    # Plain names (no _N suffix) are taken to mean the last entry of the
+    # bundle. The amended sec. 17 still does not say (see the report).
     last = chain[-1] if chain else None
-    pe = last.parsed if last is not None and hasattr(last, "parsed") else None
 
-    def cmp(name, got):
-        want = inter[name]
-        if got is None:
-            R.add(fname, case["name"], "intermediate:" + name, "not checked", "could not compute")
-        elif got == want:
-            R.add(fname, case["name"], "intermediate:" + name, "pass", "")
-        else:
-            R.add(fname, case["name"], "intermediate:" + name, "fail",
-                  "computed %s, vector %s" % (got[:80], want[:80]))
-
-    for name in inter:
+    for name, want in inter.items():
         m = re.match(r"^(.*?)_(\d+)$", name)
         base, idx = (m.group(1), int(m.group(2))) if m else (name, None)
         got = None
         try:
+            pe = last.parsed
             if name == "core_map":
                 got = last.core_map.hex()
             elif name == "entry_bytes":
                 got = entry_bytes_of(last.core_map).hex()
             elif name == "entry_hash":
                 got = last.entry_hash.hex()
-            elif name == "xid":
-                got = sha256(transcript("identikey/group/xid/v1",
-                                        entry_bytes_of(chain[0].core_map))).hex()
-            elif name == "rival_xid":
+            elif name in ("xid", "rival_xid"):
                 got = sha256(transcript("identikey/group/xid/v1",
                                         entry_bytes_of(chain[0].core_map))).hex()
             elif name == "signed_entry":
@@ -1633,7 +1678,6 @@ def check_intermediates(R, fname, case, ctx):
                 got = cbor_encode(last.settled["keys"][idx]).hex()
             elif base == "signature":
                 got = pe.sigs[idx].hex()
-                # and it verifies under key_idx
                 if verify_strict(last.settled["keys"][idx], pe.sigs[idx], last.sign_digest):
                     got = "does-not-verify"
             elif base == "assertion_digest":
@@ -1657,18 +1701,15 @@ def check_intermediates(R, fname, case, ctx):
                                  u64(r.settled["time"])).hex()
             elif base in ("receipt", "exit_receipt"):
                 r = chain[idx]
-                got = r.settled["receipt"].hex()
-                if r.receipt is not None:
-                    got = "does-not-verify"
+                got = r.settled["receipt"].hex() if r.status == "settled" else "does-not-verify"
             elif name == "head_transcript":
                 h = bundle["head"]
                 got = transcript("identikey/group/head/v1", xid, u64(h["seq"]), h["entry"],
                                  u64(h["time"]), h["nonce"]).hex()
             elif name == "head_sig":
                 h = bundle["head"]
-                got = h["sig"].hex()
-                if check_head(h, chain, xid, now, None, None)[0]:
-                    got = "does-not-verify"
+                got = h["sig"].hex() if not head_faults(h, chain, xid, step["input"]["now"], None) \
+                    else "does-not-verify"
             elif name == "grant_body":
                 got = cbor_encode(cbor_decode(bytes.fromhex(step["input"]["grant"]))).hex()
             elif name == "grant_preimage":
@@ -1676,42 +1717,77 @@ def check_intermediates(R, fname, case, ctx):
             elif name == "grant_digest":
                 got = sha256(transcript("identikey/group/grant/v1",
                                         bytes.fromhex(step["input"]["grant"]))).hex()
-        except Exception as x:  # noqa
+        except Exception:
             got = None
-        cmp(name, got)
+        check = "intermediate"
+        if got is None:
+            R.add(fname, case["name"], check, "not checked", name + ": could not compute")
+        elif got == want:
+            R.add(fname, case["name"], check, "pass", name)
+        else:
+            R.add(fname, case["name"], check, "fail", "%s: computed %s, vector %s" % (
+                name, got[:80], want[:80]))
+
+
+# ---------------------------------------------------------------------------
+# Names (sec. 17.1)
+# ---------------------------------------------------------------------------
+
+def load_names(std_path):
+    """The three tables of sec. 17.1, read from the standard."""
+    text = open(std_path, encoding="utf-8").read()
+    sec = text.split("### 17.1 Names", 1)[1].split("\n## 18", 1)[0]
+    tables, cur = {}, None
+    for line in sec.splitlines():
+        if line.startswith("**Rejections.**"):
+            cur = "reason"
+        elif line.startswith("**Pending causes.**"):
+            cur = "cause"
+        elif line.startswith("**Grant refusals.**"):
+            cur = "grant"
+        m = re.match(r"^\| `([a-z0-9-]+)` \|", line)
+        if m and cur:
+            tables.setdefault(cur, []).append(m.group(1))
+    return tables
 
 
 # ---------------------------------------------------------------------------
 # Driver
 # ---------------------------------------------------------------------------
 
-def check_seeds(R, fname, d):
-    named = d.get("seeds", {}).get("named", {})
-    bad = [n for n, s in named.items() if seed_public(s["seed"]).hex() != s["public"]]
-    R.add(fname, "-", "seeds", "fail" if bad else "pass",
-          ("public keys differ for " + ", ".join(bad)) if bad else "%d seed keys" % len(named))
-
-
-def run_file(R, path):
+def run_file(R, path, names, used):
     fname = os.path.basename(path)
     with open(path) as fh:
         d = json.load(fh)
     if d.get("format") != "identikey-group-v1-vectors/1":
         R.add(fname, "-", "format", "fail", "unknown format %r" % d.get("format"))
         return
-    check_seeds(R, fname, d)
+    named = d.get("seeds", {}).get("named", {})
+    bad = [n for n, s in named.items() if seed_public(s["seed"]).hex() != s["public"]]
+    R.add(fname, "-", "seeds", "fail" if bad else "pass",
+          ("public keys differ for " + ", ".join(bad)) if bad else "%d seed keys" % len(named))
     for case in d["cases"]:
-        ctx = {}
+        first = None
         for si, step in enumerate(case["steps"]):
             cname = case["name"] + ("" if len(case["steps"]) == 1 else " [step %d]" % (si + 1))
-            c2 = {}
+            exp = step["expect"]
+            for kind, val in (("reason", exp.get("reason")), ("cause", exp.get("cause")),
+                              ("grant", (exp.get("grant") or {}).get("reason"))):
+                if val is not None:
+                    used.setdefault(kind, set()).add(val)
+                    ok = val in names.get(kind, [])
+                    R.add(fname, cname, "names", "pass" if ok else "fail",
+                          "%s %s %s sec. 17.1" % (kind, val, "in" if ok else "NOT in"))
             try:
-                run_step(R, fname, cname, step, c2)
+                a = run_step(R, fname, cname, step)
             except Exception as x:  # a crash is a failed check, not a pass
-                R.add(fname, cname, "script", "fail", "exception %s: %s" % (type(x).__name__, x))
+                import traceback
+                R.add(fname, cname, "script", "fail", "exception %s: %s | %s" % (
+                    type(x).__name__, x, traceback.format_exc().strip().splitlines()[-3]))
+                a = None
             if si == 0:
-                ctx = c2
-        check_intermediates(R, fname, case, ctx)
+                first = a
+        check_intermediates(R, fname, case, first)
 
 
 def main(argv):
@@ -1720,34 +1796,44 @@ def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     if not files:
         files = sorted(glob.glob(os.path.join(here, "group-v1", "*.json")))
-    R = Results(verbose)
+    R = Results()
+    names = load_names(os.path.join(here, "..", "identikey-group-v1.md"))
+    R.add("(standard)", "-", "mech-bytes",
+          "pass" if cbor_encode(MECH_V1) == MECH_V1_BYTES_STD and len(MECH_V1_BYTES_STD) == 59
+          and cbor_encode("public") == VIS_V1_BYTES_STD else "fail",
+          "sec. 15: the 59 bytes of the v1 mech map and the bytes of \"public\"")
+    used = {}
     for p in files:
-        run_file(R, p)
-    # per file, per check summary
+        run_file(R, p, names, used)
     from collections import OrderedDict
     per = OrderedDict()
     for f, case, check, status, detail in R.rows:
         per.setdefault(f, OrderedDict()).setdefault(check, []).append((status, case, detail))
-    totals = {}
-    nfail = 0
+    totals, nfail = {}, 0
     for f, checks in per.items():
         print(f)
         for check, items in checks.items():
             cnt = {s: sum(1 for x in items if x[0] == s) for s in ("pass", "fail", "not checked")}
+            t = totals.setdefault(check, {"pass": 0, "fail": 0, "not checked": 0, "files": 0})
+            t["files"] += 1
             for s, n in cnt.items():
-                totals.setdefault(check, {"pass": 0, "fail": 0, "not checked": 0})[s] += n
+                t[s] += n
             nfail += cnt["fail"]
-            line = "  %-22s pass %3d  fail %3d  not checked %3d" % (
-                check, cnt["pass"], cnt["fail"], cnt["not checked"])
-            print(line)
+            print("  %-18s pass %4d  fail %3d  not checked %3d" % (
+                check, cnt["pass"], cnt["fail"], cnt["not checked"]))
             for status, case, detail in items:
                 if status != "pass" or verbose:
                     print("      %s: [%s] %s" % (status.upper(), case, detail))
     print()
-    print("TOTAL over %d files" % len(per))
+    print("TOTAL over %d files" % (len(per) - 1))
     for check, cnt in sorted(totals.items()):
-        print("  %-22s pass %4d  fail %4d  not checked %4d" % (
-            check, cnt["pass"], cnt["fail"], cnt["not checked"]))
+        print("  %-18s files %3d  pass %5d  fail %4d  not checked %4d" % (
+            check, cnt["files"], cnt["pass"], cnt["fail"], cnt["not checked"]))
+    if len(files) > 1:
+        print()
+        for kind in ("reason", "cause", "grant"):
+            unused = [n for n in names.get(kind, []) if n not in used.get(kind, set())]
+            print("sec. 17.1 %s names used by no vector: %s" % (kind, ", ".join(unused) or "none"))
     print("FAILED CHECKS: %d" % nfail)
     return 1 if nfail else 0
 
