@@ -928,9 +928,9 @@ and the new witness signs a fresh head over 5. After all of that:
 - **A's and B's old keys with W.** At sequence 1 or 2 they can do three
   things.
   - *Freeze.* They sign and settle a second entry there. A verifier
-    that verifies it beside the group's own entry stores a conflict,
-    whatever head and tip it has stored, and a freeze is permanent
-    (§9.3).
+    that verifies it beside the group's own entry, in one bundle,
+    stores a conflict, whatever head and tip it has stored, and a
+    freeze is permanent (§9.3, §14.1).
   - *Stop.* They sign and settle an entry of a kind no v1 verifier
     implements. It is established (§15). Every v1 verifier that is
     given it stores unsupported at that sequence and reports that for
@@ -940,7 +940,9 @@ and the new witness signs a fresh head over 5. After all of that:
     head by their witness. A verifier on first contact accepts it. So
     does a verifier that has verified nothing past the entry where
     their chain leaves the real one. It stores their head and their
-    tip, and from then on it refuses the group's real log (§10).
+    tip, and from then on it refuses the group's real log (§10). A
+    bundle that carries both entries at the sequence where the two
+    chains part is the freeze instead (§14.1).
 - **A's and B's old keys with X.** They need no witness. X is the prior
   policy's `exit` at every sequence here, so they can approve a
   witness-only replacement at any sequence from 1 to 4 and settle it
@@ -978,7 +980,9 @@ What limits this in v1:
   fork starts, it refuses the old prefix, whatever head comes with it,
   and it refuses the fork. It does not refuse the freeze or the stop. A
   second settlement record or an established unreadable entry counts at
-  any sequence, however far behind the tip.
+  any sequence, however far behind the tip. It is merged into the
+  record before the tip is checked, so the tip cannot refuse the bundle
+  that shows it (§14.1).
 - A valid chain that extends another is the more current of the two. A
   verifier that has verified the longer refuses the shorter from then
   on, with or without a head (§10). A chain that runs past a witness
@@ -1019,12 +1023,21 @@ clears it.
 
 - A verifier that has verified both records stores the conflict (the
   XID, the sequence, both entry hashes) as durably as its highest head.
+  Both records are entries of one bundle, verified in one call (§14.1).
   It reports conflict for that group from then on, across restarts, and
-  whatever bundle it is given later.
+  whatever it is given later.
+- A verifier stores one conflict. A conflict verified later at a lower
+  sequence replaces it. One at the same sequence or a higher one does
+  not. A conflict and an unsupported finding (§15) are stored side by
+  side, and §14.1 says which of them is the verdict.
 - Under a known conflict no grant is live and nothing new is
   authorized. What was done before stays done.
 - A verifier that has seen only one of the two records carries on along
   that one. v1 has no way to tell it. The anchor is that way.
+- A verifier that was shown the two records in two separate bundles has
+  not verified them together and stores no conflict. What it kept from
+  the first bundle is a tip, which is a hash and not an entry. It keeps
+  to the chain of its tip and refuses the other (§14.1).
 - The members found a new group under a new XID, and relying parties
   bind to the new one.
 
@@ -1157,8 +1170,9 @@ head = Ed25519(
 - A head's **age** is the verifier's clock minus the head's time, and
   zero when the head's time is ahead.
 - A head names an entry of the chain the verifier holds: its sequence
-  is not past the last entry, and its entry hash is the entry at that
-  sequence. A head that names anything else is rejected.
+  is not past the last settled entry, and its entry hash is the entry
+  at that sequence. A head that names anything else is rejected. A head
+  over a pending entry is past the chain.
 - A head that verifies is accepted, whatever its age. Age matters only
   to the freshness rule of an action.
 - A verifier keeps the highest head it has accepted per XID. Heads are
@@ -1187,6 +1201,14 @@ head = Ed25519(
   a log ending in a revocation at sequence 2 has stored the tip at 2.
   It refuses the log that ends at 1, with no head or with a head over 1
   that the witness signed before the revocation settled.
+- The tip and the stored head refuse a bundle only when the record
+  holds no conflict and no unsupported sequence after the findings of
+  that bundle have been merged into it (§14.1). A bundle that shows a
+  second settlement record or an established unreadable entry is never
+  refused for the tip.
+- The tip is an entry hash. It is compared with the hashes of a
+  bundle's entries and is never itself one of the two records of a
+  conflict (§14.1).
 - A new action needs a current head. A head is **current** when the
   verdict is accept (§14), the head is over the last entry of the
   chain, and no settled rival extends the chain (§13). Because of the
@@ -1202,8 +1224,9 @@ head = Ed25519(
   signature, its time, the entry it names, or the nonce. The verifier
   does not set the head aside and accept the log without it.
 - Under a conflict or an unsupported finding, stored or found in the
-  bundle, the head is not checked. The finding governs the verdict
-  (§9.3, §15), and the stored head is left as it was.
+  bundle, neither the tip nor the head is checked. The finding governs
+  the verdict (§9.3, §15, §14.1), and the stored tip and head are left
+  as they were.
 - A log that verifies without a head that meets the caller's freshness
   rule authorizes no new action.
 - A relying party that checks a grant in use requires a head no older
@@ -1394,7 +1417,7 @@ A rival that passes every check, its settlement record included, is a
 sequence.
 
 - **A settled entry.** The rival is a second settlement record there.
-  Conflict, stored (§9.3).
+  Conflict, stored (§9.3, §14.1).
 - **A pending entry.** The rival is the effective entry at that
   sequence and the chain's entry is rejected (§9). So the bundle is
   rejected. The verifier does not switch to the rival's branch. A
@@ -1409,18 +1432,26 @@ sequence.
   entry of the chain. The verifier does not apply the rival.
 
 Two settled rivals for different entries at one sequence are two
-settlement records there, whichever of the three the chain has at that
-sequence. Conflict, stored, and the conflict governs the verdict
-(§9.3).
+settlement records there, whatever the chain has at that sequence.
+Conflict, stored.
 
 Where the chain's entry at a rival's sequence is an established
 unreadable entry, the verifier reports unsupported there (§15), and a
-settled rival beside it does not make a conflict.
+settled rival beside it does not make a conflict with it.
 
 An unreadable rival is not checked this way. It gets the four checks of
 §15. Its parent is any settled entry of the chain, the last one
 included. When it is established the verifier reports unsupported and
-stores it.
+stores it. When any of the four checks fails, the rival is ignored,
+like any other rival that fails a check. It does not reject the bundle,
+and nothing is stored.
+
+A bundle may show several of these at once, and the stored record may
+already hold a finding. §14.1 gives the order: every finding of the
+bundle is merged into the record first, a stored or merged finding is
+the verdict, and only a bundle and a record with no finding reach the
+rejection for a settled rival beside a pending entry, the tip, and the
+head.
 
 A bundle has no size limit in this standard. A log only grows, and a v1
 verifier replays from the founding entry (§5.1), so a long log is a
@@ -1430,7 +1461,7 @@ rejection of the evidence, like the rejection of a bundle that is not
 canonical dCBOR, and it says nothing about the group. The stored record
 stands unchanged. A stored conflict or unsupported finding still
 governs the verdict, as it does whatever the verifier is given (§9.3,
-§15). Reading a long log from a starting point other than the founding
+§15, §14.1). Reading a long log from a starting point other than the founding
 entry needs the trust anchor that §5.1 says v1 does not define.
 
 `by` says which label and which key the receipt uses. `head.entry` is
@@ -1515,10 +1546,121 @@ step breaks one rule.
 An unreadable entry does not go through steps 2 to 8. After step 1 it
 gets the four checks of §15 and no others.
 
-Then, for the bundle: every rival is checked (§13), the stored record
-is consulted (§9.3, §10, §15), and the head is checked (§10). A grant
-body, when given, is checked only when the verdict is accept, against
-the state at the head (§11). Under any other verdict no grant is live.
+The walk stops at the first pending entry, and the entries after it are
+not read.
+
+Then, for the bundle, the verifier follows the order of §14.1: the
+rivals, the stored record, the tip, and the head. A grant body, when
+given, is checked only when the verdict is accept, against the state at
+the head (§11). Under any other verdict no grant is live.
+
+### 14.1 Order for a bundle
+
+A bundle can show more than one thing, and so can a bundle and the
+stored record together: a conflict, an unreadable entry, a chain that
+lacks the tip, a head that fails. A verifier takes the steps below in
+this order. The order is part of this standard. It decides the verdict
+and what is stored, so two verifiers given the same input and the same
+record give the same verdict and store the same record.
+
+1. **The bytes.** A bundle that is over the cap, is not canonical
+   dCBOR, or is not the shape of §13 shows nothing. The verifier goes
+   to step 4 with the record as it was. If step 4 gives no verdict, the
+   bundle is rejected for what was wrong with its bytes
+   (`bundle-too-large`, `bundle-encoding`, `bundle-shape`).
+2. **The chain and the rivals.** The verifier walks `entries` from
+   sequence 0 and takes each entry through the eight steps above, or
+   through the four checks of §15. The walk stops at the first entry
+   that is rejected, that is pending, or that is unreadable and
+   established, and no entry after that one is read. Every rival is
+   checked against the settled entries the walk reached (§13). The
+   stored record is not consulted in this step. If the walk stopped at
+   a rejected entry, the bundle shows nothing, whatever its rivals
+   hold: the verifier goes to step 4 with the record as it was, and if
+   step 4 gives no verdict, the bundle is rejected for that entry's
+   reason, at its sequence.
+3. **Merge the findings.** A bundle can show two kinds of finding. Both
+   are merged into the record before any later step can refuse the
+   bundle.
+   - A **conflict**: two settled entries with one parent, both carried
+     in this bundle and both verified in this call. They are the
+     chain's settled entry and a settled rival, or two settled rivals
+     (§13). When the bundle shows conflicts at several sequences, its
+     finding is the one at the lowest. When it shows more than two
+     settled entries at that sequence, the pair is the two with the
+     lowest entry hashes, so the order of `rival` does not choose. The
+     finding is stored when the record holds no conflict. It replaces
+     the stored conflict only when its sequence is lower. Otherwise the
+     stored pair is kept.
+   - An **unsupported sequence**: the sequence of an established
+     unreadable entry, in the chain or as a rival (§15). When the
+     bundle shows several, its finding is the lowest. It is stored when
+     the record holds none. It replaces the stored sequence only when
+     it is lower.
+   - The record keeps both kinds. Storing one never removes the other,
+     at whatever sequences they are.
+   - At one sequence, an established unreadable entry and a settled
+     entry beside it are not a conflict with each other, whichever of
+     them is in the chain. Two settled entries at that sequence are
+     still a conflict with each other, and it is merged like any
+     other.
+4. **A finding governs.** If the record now holds a conflict or an
+   unsupported sequence, that finding is the verdict: conflict (§9.3),
+   or reject with `unsupported` (§15). If it holds both, the one at the
+   lower sequence is the verdict, and at one sequence unsupported is.
+   No later step runs. The tip and the head are not checked, so neither
+   can refuse the bundle and discard what step 3 merged, and the stored
+   tip and head are left as they were. This holds for every input,
+   bytes that are over the cap or are not a bundle included.
+5. **A settled rival beside a pending entry.** The bundle is rejected
+   (`sibling-settled`, §13).
+6. **The stored tip.** When the record holds a tip, the bundle has the
+   tip entry at the tip's sequence, among the settled entries of its
+   chain or as the rival that extends the chain (§10). A bundle that
+   does not is rejected (`tip-rollback`). When the record holds no tip
+   and holds a head, the log extends that head, and a log that does not
+   is rejected (`head-rollback`).
+7. **The bundle's head.** It is checked as §10 says. A head that fails
+   rejects the bundle.
+8. **The verdict.** Accept when the walk ended with every entry
+   settled. Pending when it stopped at a pending entry. The head and
+   the tip are stored when they are higher (§10). A grant body is
+   checked only under accept (§11).
+
+A rejection at step 1, 2, 5, 6, or 7 leaves the record as it was.
+
+**What a conflict is made from.** Both records of a conflict are
+entries in the bundle in hand. The verifier checks the bytes, the
+signatures, the parent, and the receipt of each in this call. The
+stored tip is not such a record. It is an entry hash. A hash cannot be
+checked for a parent or a receipt, and it does not say what entry came
+before its own. So a verifier never makes a conflict out of the stored
+tip and one entry of a bundle.
+
+Take a verifier that accepted entries 0 to 1 with a settled rival R at
+sequence 2, and so stored the tip at 2 (§13). It is then given entries
+0 to 2, where the entry at 2 is a different settled entry E.
+
+- When the bundle also carries R as a rival, R and E are two settled
+  entries whose parent is the entry at 1. That is a conflict at step 3.
+  It is stored, it is the verdict at step 4, and step 6 is not reached.
+- When the bundle does not carry R, it shows one settlement record and
+  no finding. At step 6 it does not have the tip entry, and it is
+  rejected (`tip-rollback`). Nothing is stored. The verifier can tell
+  that it has verified two chains and that they part at or before
+  sequence 2. From a hash it cannot tell at which sequence, or name the
+  other entry there, and a conflict records both.
+
+The same holds wherever the second entry sits and however far back the
+two chains part. The bundle that stores the conflict carries, as a
+rival, the other chain's entry at the sequence where the two part. A
+verifier that is shown the two records only in separate bundles does
+not freeze. It keeps to the chain of its tip and refuses the other
+(§9.3).
+
+Advice to callers: keep the bundle a tip came from. A caller that is
+refused for the tip and still has that bundle can build the one that
+shows both entries.
 
 ---
 
@@ -1631,11 +1773,16 @@ in both cases.
   no new action on the earlier state, which is no longer known to be
   current. No grant of the group is live.
 - It stores the XID and the sequence, and keeps reporting this for the
-  group whatever bundle it is given later, with whatever head.
+  group whatever it is given later, with whatever head. It stores one
+  sequence. A lower one established later replaces it, and a higher one
+  does not. A conflict (§9.3) is stored beside it, and §14.1 says which
+  of the two is the verdict.
 
 When any of the four fails, the entry is rejected as evidence, like any
-other invalid entry. Nothing is stored, and the verdict says nothing
-about the group. Without this, anyone who could hand a verifier a
+other invalid entry. For an entry in the chain that means the entry is
+rejected at its sequence, and the bundle with it. For a rival it means
+the rival is ignored, and the bundle is judged without it (§13).
+Nothing is stored, and the verdict says nothing about the group. Without this, anyone who could hand a verifier a
 bundle could stop that verifier for the group with a made-up entry.
 With it, stopping a verifier takes keys that meet the `policy` rule at
 some sequence of the log and the witness key of that sequence. Those
@@ -1740,7 +1887,10 @@ result. It added `tip` to the stored record, so most stored records
 change. Until the files are regenerated, the new slots have no file and
 the others follow the earlier text. It also added four names to §17.1:
 `limit-member-roles`, `limit-grants`, `tip-rollback`, and
-`bundle-too-large`.
+`bundle-too-large`. The order of §14.1 added the slots
+`tip-then-conflict`, `record-both-findings`, `finding-replaces-lower`,
+and `finding-before-tip`, and cases to `receipt`, `head-past-chain`,
+and `unreadable-rival`.
 
 A file is a JSON object with `format` (`identikey-group-v1-vectors/1`),
 `slot`, `covers` (the row below), `seeds`, and `cases`. Byte strings are
@@ -1774,7 +1924,10 @@ The stored record is the dCBOR map `{"v": 1, ? "head": {"seq": uint,
 "entry": bstr, "time": uint}, ? "tip": {"seq": uint, "entry": bstr},
 ? "conflict": {"seq": uint, "entries": [bstr, bstr]}, ? "unsupported":
 uint}`, with `entries` ascending. `tip.entry` is the entry hash of the tip
-(§10), 32 bytes. In a case of several steps, the record one step stores is
+(§10), 32 bytes. `conflict` and `unsupported` may both be present. §14.1
+says which of them is the verdict, when a new finding replaces a stored
+one, and that a finding is merged before the tip or the head can refuse
+the bundle. In a case of several steps, the record one step stores is
 the next step's `stored`. Reasons, causes, and grant refusals are named by
 the strings of §17.1. A verifier reports the first step that fails, and
 this standard does not fix which rule is reported when one step breaks
@@ -1818,7 +1971,7 @@ sequence in `intermediate`.
 | `added-key-never-approves` | A new owner's signature does not count toward `roster`. Key X added to owner A's seat does not count as A. A promotion signed with an old key that the member keeps is consent and approval. |
 | `policy-makes-role-governing` | A policy change names a role in a rule with no signatures from its holders. Accepted. |
 | `expiry` | A receipt dated after `exp` is not a settlement record. One dated before stays effective on late replay. |
-| `receipt` | Transcript bytes and a valid receipt. Wrong key and wrong XID are pending. |
+| `receipt` | Transcript bytes and a valid receipt. Wrong key and wrong XID are pending. An entry that would be rejected, placed after a pending entry, is not read: pending. |
 | `receipt-invalid-entry` | A receipt on an entry without its quorum. Rejected, and it does not block a valid sibling. |
 | `receipt-times-not-compared` | A child receipt dated before its parent's. Accepted. A receipt dated after the verifier's clock. Accepted. |
 | `receipt-two-for-one-entry` | Two receipts for one entry at different times. Same chain and state from either. |
@@ -1835,7 +1988,7 @@ sequence in `intermediate`.
 | `head-future` | A head one hour ahead. Rejected. One 60 seconds ahead has age zero. |
 | `head-nonce` | A different nonce. Refused. A non-zero nonce to a verifier that sent none is not interpreted. |
 | `head-behind-chain` | Entries 0 to 9, a revocation at 8, the same witness, a fresh head over 7. Nothing authorized. |
-| `head-past-chain` | Entries 0 to 7 and a head over 9. Rejected. |
+| `head-past-chain` | Entries 0 to 7 and a head over 9. Rejected. Entries 0 to 7 settled, a pending entry at 8, and a head over 8. Rejected. |
 | `head-old-still-stored` | A verified head at 9 that is too old to authorize, then a log ending at 7. Refused. |
 | `head-retired-witness` | A head by a replaced witness over the old prefix, against a stored later head. Refused. A head by the outgoing witness over the replacement entry. Refused. |
 | `chain-longer-wins` | Two valid chains, one extending the other. The longer is used. After the longer has been verified, the shorter is refused, with a head and with none. |
@@ -1853,7 +2006,7 @@ sequence in `intermediate`.
 | `threshold-form-unknown` | A `k` that is not a number, `majority`, or `all`. Rejected. |
 | `unreadable-established` | An unknown kind at sequence 3, approved under `policy` and settled. State at 2, nothing authorized, and still nothing when later given the shorter log with a fresh head. A grant standing at 2 is refused. |
 | `unreadable-not-established` | The same entry with no witness receipt, and with approvals below the `policy` rule. Rejected as evidence, nothing stored, and a later valid entry at that sequence is accepted. |
-| `unreadable-rival` | An established unreadable entry as a rival beside a readable settled entry at the same sequence. Unsupported, stored, in both delivery orders. It is not ignored as a failed rival and is not a conflict. |
+| `unreadable-rival` | An established unreadable entry as a rival beside a readable settled entry at the same sequence. Unsupported, stored, in both delivery orders. It is not ignored as a failed rival and is not a conflict. An unreadable rival that is not established, for want of a witness receipt and for want of approvals. Ignored: accept, and nothing is stored. |
 | `unreadable-policy` | A policy entry with an unknown `settle` value and an undefined key. Unreadable, not malformed. An unknown `visibility` likewise. A `mech` with a fifth slot, with a slot left out, with a key that is not text, and one that is not a map. Each unreadable. An unknown `visibility` with `mech` absent. Unreadable. A key that is not text in the body beside an unknown `settle` value. Unreadable. `mech` absent with `visibility` `public`, `visibility` absent with the v1 `mech`, and `policy` absent. Each malformed: rejected, nothing stored. |
 | `anchor-adoption` | An established policy entry at sequence 5 with another `anchor` value. Stops at 4, stored, nothing authorized. |
 | `limits` | 65 signatures by old keys, 17 added keys, a founding roster of 17 keys, of 64, of 65, an entry over 65,536 bytes. A removed key still approves. A member with 16 roles, accepted, and with 17, rejected. A delegate that makes the 1,024th standing grant, accepted, and the 1,025th, rejected. An entry of unknown kind whose body nests 16 deep is established, and one whose body nests 17 deep is rejected with nothing stored. A grant body that nests 16 deep is live, and one that nests 17 deep is not. An unreadable entry with 65 signatures by old keys is not rejected for that. |
@@ -1863,6 +2016,10 @@ sequence in `intermediate`.
 | `rival-two-settled` | The chain's entry at 1 pending, and two different settled rivals at 1. Conflict, stored. Two different settled rivals at the sequence after the last entry. Conflict, stored, state at the last entry. |
 | `grant-pending` | An entry pending at 3, a grant standing at 2, a fresh head over 2. Pending, the head is not current, and the grant is not live. The bundle that ends at 2 with the same head. Accept, and the grant is live. |
 | `replaced-keys` | The example of §9.2. A second entry at sequence 1 signed by the dropped owners' keys with a receipt by the replaced witness, as a rival against a stored head and tip at 5. Conflict at 1, stored. An unknown-kind entry made the same way. Unsupported at 1, stored. A witness-only replacement at 1 with a receipt by the exit key of that time. Conflict at 1. Their own chain from sequence 1 with a fresh head, on first contact. Accept, and the real log is then refused. The same chain against a stored tip at 5. Refused. The second entry with no receipt. Ignored. |
+| `tip-then-conflict` | Entries 0 to 1 with a settled rival R at 2. Accept, and the tip is stored at 2. Then entries 0 to 2 with a different settled entry E at 2, and R as a rival. Conflict at 2, stored, and not refused for the tip. The same second bundle without R. Refused for the tip, and nothing is stored. Entries 0 to 1 with R and E both as rivals. Conflict at 2, stored. |
+| `record-both-findings` | A stored record with a conflict at 3 and an unsupported sequence of 5. Conflict at 3. With a conflict at 5 and an unsupported sequence of 3. Unsupported at 3. With both at 4. Unsupported at 4. Each the same for a valid bundle, for bytes that are not a bundle, and for a bundle over the cap, and the record is stored unchanged. One bundle that shows a conflict at 2 and an established unreadable rival at 4. Both stored, and conflict at 2 is the verdict. |
+| `finding-replaces-lower` | A stored conflict at 4. A bundle that shows a conflict at 2. The stored pair is replaced, and conflict at 2 is the verdict. A bundle that shows a conflict at 6, and one that shows another pair at 4. The stored pair is kept. A stored unsupported sequence of 4 and an established unreadable rival at 2. Replaced by 2. One at 6. Kept at 4. Three settled entries at one sequence in one bundle. The pair stored is the two lowest entry hashes, in either order of `rival`. |
+| `finding-before-tip` | A stored tip at 5. A log ending at 3 with a settled rival at 2 beside the chain's entry. Conflict at 2, stored, though the bundle lacks the tip. The same log with an established unreadable rival at 2. Unsupported at 2, stored. The first bundle with a head whose signature is bad. Still conflict at 2, and the head is not checked. A log ending at 3 with no finding. Refused for the tip. A chain with a rejected entry at 3 and a settled rival at 2. Rejected for the entry, and nothing is stored. |
 | `replay-no-clock` | One bundle replayed at two times. Same state digests. |
 
 ### 17.1 Names
@@ -1962,8 +2119,8 @@ only for a case whose first failing step breaks one rule (§14).
 | `bundle-encoding` | The bundle is not one canonical dCBOR item, or nests more than 16 deep. | §2, §13 |
 | `bundle-shape` | The bundle, a `Settled`, or the head is not the shape given: a closed map with its required keys, types, and lengths, `v` 1, `by` `witness` or `exit`, no empty array. | §13 |
 | `sibling-settled` | The chain's entry at a sequence is pending and a settled rival is there. | §9, §13 |
-| `head-rollback` | The log does not extend the stored head, and the stored record holds no tip. | §10 |
-| `tip-rollback` | The bundle does not have the stored tip entry at the tip's sequence. | §10 |
+| `head-rollback` | The log does not extend the stored head, and the stored record holds no tip. | §10, §14.1 |
+| `tip-rollback` | The bundle does not have the stored tip entry at the tip's sequence. | §10, §14.1 |
 | `head-past-chain` | The head's sequence is past the last settled entry of the chain. | §10 |
 | `head-entry-mismatch` | The head's entry hash is not the entry at its sequence. | §10 |
 | `head-signature` | The head does not verify under the witness named in the state at its sequence. | §10 |
