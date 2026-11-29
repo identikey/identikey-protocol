@@ -41,10 +41,13 @@
 //! (its entry hash and the witness key in force after it), the states at the
 //! few sequences a verdict reports, and for each rival that passed its first
 //! check what the second check needs (§9.2): the key that settled it, per
-//! rule the approvals that counted, the proposer, and for a readable roster
-//! rival each member's consent to a role it gains.
+//! rule the approvals that counted, the proposer, for a readable roster
+//! rival each member's consent to a role it gains, and for a readable rival
+//! each key it adds. It also keeps the set of keys the chain has named
+//! (§9.2, part 4): every member key, witness key, and exit key of a settled
+//! state, and nothing else about them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     body::Rule,
@@ -428,6 +431,24 @@ struct Walked {
     unsupported: Option<u64>,
     /// The rivals that passed their first check, by sequence.
     rivals: Vec<RivalsAt>,
+    /// Every key the chain names in a settled state, from the founding entry
+    /// to the end state: a member's key, the witness key, or the exit key
+    /// (§9.2, part 4). Keys only; not when, nor for whom.
+    named: Named,
+}
+
+/// The keys the chain has named (§9.2, part 4).
+type Named = BTreeSet<Key>;
+
+/// Add the keys `state` names to `named`. A key already there is not copied.
+fn name_keys(named: &mut Named, state: &State) {
+    let policy = &state.policy;
+    let keys = state.keys().chain(std::iter::once(&policy.witness)).chain(policy.exit.as_ref());
+    for k in keys {
+        if !named.contains(k) {
+            named.insert(k.clone());
+        }
+    }
 }
 
 /// The rivals at one sequence that passed every check against the state at
@@ -456,6 +477,10 @@ struct Evidence {
     /// For a readable `group.roster` rival, each member that gains a role
     /// (§8.5). Empty for any other rival.
     consents: Vec<Consent>,
+    /// For a readable rival, each key it adds (§4.4) and the member the
+    /// rival gives it to. Empty for an unreadable rival, to which the fourth
+    /// part of the second check does not apply.
+    added: Vec<([u8; 32], Key)>,
 }
 
 /// A member's consent to a role it gains in a roster rival, as the third
@@ -540,9 +565,11 @@ impl Recheck {
 impl Evidence {
     /// The second check (§9.2): the settling key is in office in the end
     /// state, every rule is met again by live approvals, the proposer's
-    /// member still holds the `actor` key, and each consent to a gained role
-    /// is given again. `false` is retired evidence.
-    fn holds_at(&self, end: &State) -> bool {
+    /// member still holds the `actor` key, each consent to a gained role is
+    /// given again, and each key the rival adds that the chain has named is,
+    /// in the end state, a key of the member the rival gives it to. A key the
+    /// chain never named is not tested. `false` is retired evidence.
+    fn holds_at(&self, end: &State, named: &Named) -> bool {
         let in_office = match self.by {
             By::Witness => end.policy.witness == self.settled_by,
             By::Exit => end.policy.exit.as_ref() == Some(&self.settled_by),
@@ -553,6 +580,9 @@ impl Evidence {
             && self.rules.iter().all(|r| r.live(end))
             && proposer
             && self.consents.iter().all(|c| c.holds_at(end))
+            && self.added.iter().all(|(who, k)| {
+                !named.contains(k) || end.member(who).is_some_and(|m| m.keys.contains(k))
+            })
     }
 }
 
@@ -583,7 +613,7 @@ fn findings(w: &Walked, reaches: bool) -> Findings {
         // chain that reaches the record (a chain that does not shows no
         // finding, and a rival that is not below the end needs none).
         let below = end.filter(|e| reaches && set.seq <= e.seq);
-        let counts = |e: &&Evidence| below.is_none_or(|end| e.holds_at(end));
+        let counts = |e: &&Evidence| below.is_none_or(|end| e.holds_at(end, &w.named));
         let mut settled: Vec<[u8; 32]> =
             set.settled.iter().filter(counts).map(|e| e.entry_hash).collect();
         if let At::Settled(h) = set.at {
@@ -654,6 +684,7 @@ fn walk(
         captures: Captures::new(),
         unsupported: None,
         rivals: Vec::new(),
+        named: Named::new(),
     };
     for (i, s) in entries.iter().enumerate() {
         let seq = u64::try_from(i).unwrap_or(u64::MAX);
@@ -784,9 +815,11 @@ fn before_signatures(r: Reason) -> bool {
     )
 }
 
-/// Record a settled entry: its summary, and its state as the last one.
+/// Record a settled entry: its summary, the keys its state names, and its
+/// state as the last one.
 fn push(w: &mut Walked, a: Applied, want: [Option<u64>; 2]) {
     w.links.push(Link { entry_hash: a.entry.entry_hash, witness: a.state.policy.witness.clone() });
+    name_keys(&mut w.named, &a.state);
     let snap = Snap::of(a);
     if want.contains(&Some(snap.state.seq)) {
         w.captures.entry(snap.state.seq).or_insert_with(|| snap.copy());
@@ -855,6 +888,7 @@ fn rivals_at(
                         rules: vec![policy],
                         proposer,
                         consents: Vec::new(),
+                        added: Vec::new(),
                     });
                 }
             }
@@ -896,6 +930,14 @@ fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<
         consents = Consent::of(prior, &a.state, keys);
     }
     let proposer = proposer_of(prior, &a.entry)?;
+    let added = a
+        .state
+        .roster
+        .iter()
+        .flat_map(|m| m.keys.iter().map(move |k| (m.xid, k)))
+        .filter(|(_, k)| prior.member_of(k).is_none())
+        .map(|(xid, k)| (xid, k.clone()))
+        .collect();
     Some(Evidence {
         entry_hash: a.entry.entry_hash,
         by,
@@ -903,6 +945,7 @@ fn applied_evidence(prior: &State, a: &Applied, keys: &[Key], by: By) -> Option<
         rules: checks,
         proposer,
         consents,
+        added,
     })
 }
 

@@ -714,6 +714,7 @@ pub const SLOTS: &[(&str, &str)] = &[
     ("retired-witness", "A rival beside a settled entry of the chain, with a receipt by a witness the chain replaces later. Retired evidence: accept, and no finding is stored. The same where the chain later names that witness again. Conflict. A rival with an exit receipt where the chain later names another exit key, and where a later policy has no exit key. Retired evidence. An established unreadable rival with a receipt by a replaced witness. Retired evidence. A rival whose parent is the last entry of the chain gets no second check."),
     ("retired-approvals", "Witness unchanged, rule `2 of owner`. A rival signed by two owners, one of whom the chain re-keys later. Retired evidence: accept. Signed by three, one re-keyed later. Conflict. Signed by two, one of whom later loses the role and keeps the key. Retired evidence. A signer with two keys who signed with the one the chain later removes. Retired evidence. Who signed with both. Conflict. A signer who is dropped and later admitted again with the same key and role. Conflict. An unreadable rival whose `policy` approvals are no longer live. Retired evidence. A roster rival that had to meet a second rule under the role and key guard, where only that rule's approvals are no longer live. Retired evidence."),
     ("retired-proposer", "Witness unchanged, rule `2 of owner`, and a member who holds no role that a rule names. An unknown-kind rival proposed by that member and signed by two owners, where the chain later re-keys the proposer and leaves the owners as they were. Retired evidence: accept, and no finding is stored. The same where the chain leaves the proposer's key in place. Unsupported. A readable rival proposed by an owner the chain later re-keys, with two other owners' approvals live. Retired evidence. A roster rival that gives a member a role, where the member consents with an old key that the chain later removes from it. Retired evidence. The same where the member consents with a key the rival adds. Conflict. A rival that carries a signature it did not need, by an old key the chain later removes. Conflict."),
+    ("retired-added-key", "Witness unchanged, rule `2 of owner`. The chain admits a member with key K at sequence 1 and re-keys that member at 2. A roster rival at 1, signed by two owners who keep their keys, that admits the same member with K under another role. Retired evidence: accept, and no finding is stored. The same where the chain leaves K with the member. Conflict. A roster rival that adds a key the chain names in no state. Conflict. A key that the chain removed from a member before the rival's parent, added back to that member by a rival, where the end state does not give it to the member. Retired evidence. A witness key the chain has replaced, added as a member's key by a rival. Retired evidence. An unknown-kind rival that carries a signature by a key the chain has replaced and that is not an old key at its parent. Not needed and not tested: unsupported."),
     ("replay-no-clock", "One bundle replayed at two times. Same state digests."),
 ];
 
@@ -806,6 +807,7 @@ pub fn slot_cases(slot: &str) -> Vec<VCase> {
         "retired-witness" => retired_witness(),
         "retired-approvals" => retired_approvals(),
         "retired-proposer" => retired_proposer(),
+        "retired-added-key" => retired_added_key(),
         other => panic!("no slot {other}"),
     }
 }
@@ -3612,6 +3614,101 @@ fn retired_proposer() -> Vec<VCase> {
             Some((&g0, h1, hextra)),
         )
         .note("M signed the delegate at 1 with M, but holds no role a rule names, so its signature counted toward no rule and was not its consent to anything. At 2 M no longer holds M, and that does not retire the rival. Conflict at 1 (§9.2)."),
+    ]
+}
+
+/// Key seeds for member D: K, the key the chain names first, and L, the key
+/// that replaces it.
+const K: u8 = 120;
+const L: u8 = 121;
+/// Roles no rule names.
+const OBSERVER: &str = "observer";
+const AUDITOR: &str = "auditor";
+
+fn retired_added_key() -> Vec<VCase> {
+    let w1 = Rcpt::witness(WITNESS, 1);
+    let w2 = Rcpt::witness(WITNESS, 2);
+    let g0 = three_owners(2);
+    // D admitted with K at 1, and re-keyed from K to L at 2.
+    let g1 = g0.clone().then(g0.roster(
+        Some(vec![member_with(D, &[K], &[OBSERVER])]),
+        None,
+        A,
+        &[A, B, K],
+    ));
+    let h1 = g1.last;
+    let rekeyed = g1.clone().then(g1.roster(
+        Some(vec![member_with(D, &[L], &[OBSERVER])]),
+        None,
+        A,
+        &[A, B, L],
+    ));
+    // A delegate at 2, which leaves K with D.
+    let kept = g1.clone().then(g1.delegate(grant(2), A, &[A, B]));
+    // A roster rival at 1 that admits D with K as an auditor.
+    let (with_k, _) = g0.roster(Some(vec![member_with(D, &[K], &[AUDITOR])]), None, A, &[A, B, K]);
+    let hwith_k = with_k.content.entry_hash();
+    let xwith_k = settle_entry(&g0.xid, &with_k, 1, w1);
+    // The same with a key the chain never names.
+    let (stranger, _) =
+        g0.roster(Some(vec![member_with(D, &[STRANGER], &[AUDITOR])]), None, A, &[A, B, STRANGER]);
+    let hstranger = stranger.content.entry_hash();
+    let xstranger = settle_entry(&g0.xid, &stranger, 1, w1);
+    // D founded with K, re-keyed from K to L at 1, and a delegate at 2.
+    let roster = [
+        member(A, &[OWNER]),
+        member(B, &[OWNER]),
+        member(C, &[OWNER]),
+        member_with(D, &[K], &[OBSERVER]),
+    ];
+    let f0 = Chain::found_all(&roster, &owners_policy(2), A);
+    let f1 = f0.clone().then(f0.roster(
+        Some(vec![member_with(D, &[L], &[OBSERVER])]),
+        None,
+        A,
+        &[A, B, L],
+    ));
+    let f2 = f1.clone().then(f1.delegate(grant(1), A, &[A, B]));
+    // A roster rival at 2 that gives K back to D beside L.
+    let (back, _) =
+        f1.roster(Some(vec![member_with(D, &[K, L], &[OBSERVER])]), None, A, &[A, B, K]);
+    let xback = settle_entry(&f0.xid, &back, 2, w2);
+    // An unknown-kind rival at 2 that K signs too.
+    let xunk = settle_entry(&f0.xid, &unknown_kind(&f1, &[A, B, K]), 2, w2);
+    let unk = VCase::steps(
+        "an unknown-kind rival with a signature by a replaced key that is not an old key at its parent",
+        vec![
+            (VInput::new(f2.xid, bundle(&f2, None)), acc(&f2, None)),
+            (
+                VInput::new(f2.xid, bundle_of(settled(&f2), vec![xunk], None)),
+                ex(unsupported(&f1), stored(None, tip(&f2), None, Some(2))),
+            ),
+        ],
+    );
+    // W replaced by W2 at 1, a delegate at 2, and a roster rival at 2,
+    // settled by W2, that gives W to D.
+    let r1 = g0.clone().then(replacement(&g0, WITNESS2));
+    let r2 = r1.clone().then(r1.delegate(grant(1), A, &[A, B]));
+    let (with_w, _) =
+        r1.roster(Some(vec![member_with(D, &[WITNESS], &[OBSERVER])]), None, A, &[A, B, WITNESS]);
+    let xwith_w = settle_entry(&r1.xid, &with_w, 2, Rcpt::witness(WITNESS2, 2));
+    vec![
+        beside("a roster rival that adds a key the chain names and then replaces", &rekeyed, xwith_k.clone(), None)
+            .note("The rival at 1 admits D with K as an auditor. W is still the witness, A and B are owners with their keys and approve, A proposed, and K, a key the rival adds, gives D's consent: parts 1 to 3 hold. But the chain names K at 1, and at 2 D holds L and not K: retired evidence, for the added key (§9.2, part 4). Accept, and the record is unchanged."),
+        beside("the same where the chain leaves K with the member", &kept, xwith_k, Some((&g0, h1, hwith_k)))
+            .note("At 2 D still holds K, so the key the rival adds is a key of the member it gives it to. Conflict at 1 (§9.2)."),
+        beside("a roster rival that adds a key the chain names in no state", &rekeyed, xstranger, Some((&g0, h1, hstranger)))
+            .note("The chain names STRANGER in no state, so the fourth part does not test it, though D does not hold it at 2. Conflict at 1 (§9.2)."),
+        beside(
+            "a key removed from a member before the rival's parent, added back by a rival",
+            &f2,
+            xback,
+            None,
+        )
+        .note("The chain names K at 0 and removes it from D at 1. The rival at 2 adds K to D again; K is not an old key at its parent. At 2 D holds L and not K: retired evidence (§9.2, part 4)."),
+        beside("a replaced witness key added as a member's key by a rival", &r2, xwith_w, None)
+            .note("The chain names W as the witness at 0 and replaces it at 1. The rival at 2, settled by W2, admits D with key W. In the end state D is not a member, so W is not a key of the member the rival gives it to: retired evidence (§9.2, part 4)."),
+        unk.note("K signed the unknown-kind rival at 2, and the chain names K at 0 and replaces it at 1. K is not an old key at the rival's parent, so its signature counts toward no rule and is not the proposer's, and the fourth part does not apply to an unreadable rival. A and B's policy approvals and A as proposer are live, and W is the witness: unsupported at 2, stored (§9.2, §15)."),
     ]
 }
 

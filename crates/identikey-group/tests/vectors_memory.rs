@@ -6,7 +6,7 @@ use identikey_group::vectors;
 #[test]
 fn every_slot_of_section_17_has_a_file_with_cases() {
     let files = vectors::files();
-    assert_eq!(files.len(), 86);
+    assert_eq!(files.len(), 87);
     for f in &files {
         assert!(!f.cases.is_empty(), "{} has no case", f.slot);
         let mut names = std::collections::BTreeSet::new();
