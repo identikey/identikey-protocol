@@ -3,7 +3,7 @@
 
 What this is
     A second implementation of docs/standards/identikey-group-v1.md (as
-    amended 2026-11-28), run against every file in
+    amended 2026-11-28 and 2026-11-29, at f069aac), run against every file in
     docs/standards/vectors/group-v1/. It recomputes the group XID (sec. 3),
     the core map, entry bytes, entry_hash and sign_digest (sec. 4.1, 4.2),
     the signed entry bytes and assertion digests (sec. 4.3), checks every
@@ -11,11 +11,14 @@ What this is
     every chain (sec. 6) and recomputes the state digest at every entry
     (sec. 5.1), checks the limits and nesting depth (sec. 5.4), the
     receipt, exit receipt and head transcripts and signatures (sec. 9,
-    9.4, 10), the grant digest and liveness (sec. 11), and follows the
-    order for a bundle (sec. 14, 14.1) to compute each step's verdict and
-    the stored record after the call, and compares all of it with the
-    vectors. It also checks that every reason, cause and grant refusal a
-    vector names is in the tables of sec. 17.1.
+    9.4, 10), quorum counting (sec. 4.4, 8, the role and key guard of
+    sec. 8.3, and check 3 of sec. 15), the second check of a rival below
+    the end of the chain and the reach of the stored tip or head (sec.
+    9.2, 13, 14.1 step 3), the grant digest and liveness (sec. 11), and
+    follows the order for a bundle (sec. 14, 14.1) to compute each step's
+    verdict and the stored record after the call, and compares all of it
+    with the vectors. It also checks that every reason, cause and grant
+    refusal a vector names is in the tables of sec. 17.1.
 
     It was written from the standard's text (and the documents it cites,
     RFC 8032 and RFC 8949) without reading the Rust implementation in
@@ -23,13 +26,8 @@ What this is
     design notes. CBOR is decoded and encoded by the small code below, not
     by a library.
 
-    Quorum counting (the rules of sec. 8, the role and key guard of sec.
-    8.3, and check 3 of sec. 15) is not implemented. Where the vector says
-    a chain entry fails one of those, the script takes that as given and
-    reports the step as "not checked" unless something else disagrees.
-    Where a rival or an unreadable entry passes every check here, the
-    script assumes its quorum is met; when the expected result needs the
-    opposite, the step is "not checked" and says so.
+    Nothing is taken from a vector's expected result: every verdict and
+    stored record is computed, and a step either passes or fails.
 
 How to run
     python3 -m venv /some/scratch/venv
@@ -942,11 +940,80 @@ def lockout(st):
 # One entry (sec. 14 steps 1-8, and sec. 15 for an unreadable entry)
 # ---------------------------------------------------------------------------
 
-QUORUM_REASONS = {"rule-not-met", "guard-not-met", "rule-absent"}
+KIND_RULE = {"group.roster": "roster", "group.policy": "policy",
+             "group.delegate": "delegate", "group.revoke": "revoke"}
+
+
+def rule_need(rule, roster):
+    """sec. 8: the number of members a rule needs, counted in roster."""
+    n = sum(1 for m in roster if rule["role"] in m["roles"])
+    k = rule["k"]
+    if isinstance(k, int):
+        return k
+    return n // 2 + 1 if k == "majority" else n
+
+
+def count_rule(name, rule, prior, supplied):
+    """sec. 4.4, 8: the approvals of one rule. An approval is a signature
+    by an old key; it counts once per member, toward each rule whose role
+    the member held in the state before the entry. Returns a RuleCount
+    tuple (name, role, need, approvers) where approvers maps a member XID
+    to the set of its old keys (encoded) that signed."""
+    owner = member_keys(prior["roster"])
+    roles = {m["xid"]: set(m["roles"]) for m in prior["roster"]}
+    approvers = {}
+    for kb in supplied:
+        x = owner.get(kb)
+        if x is not None and rule["role"] in roles[x]:
+            approvers.setdefault(x, set()).add(kb)
+    return (name, rule["role"], rule_need(rule, prior["roster"]), approvers)
+
+
+def affected_roles(prior, st):
+    """sec. 8.3: roles whose holders differ, or a holder in both whose
+    keys differ. Dropping a member affects every role it held."""
+    b = {m["xid"]: m for m in prior["roster"]}
+    a = {m["xid"]: m for m in st["roster"]}
+    out = set()
+    for role in {r for m in prior["roster"] + st["roster"] for r in m["roles"]}:
+        hb = {x for x, m in b.items() if role in m["roles"]}
+        ha = {x for x, m in a.items() if role in m["roles"]}
+        if hb != ha:
+            out.add(role)
+            continue
+        for x in hb:
+            if {cbor_encode(k) for k in b[x]["keys"]} != {cbor_encode(k) for k in a[x]["keys"]}:
+                out.add(role)
+                break
+    return out
+
+
+def second_check(r, end):
+    """sec. 9.2, the second check of a rival below the end of the chain,
+    against the end state. None when both parts hold, else why the rival
+    is retired evidence."""
+    pol = end["policy"]
+    if r.settled["by"] == "witness":
+        in_office = cbor_encode(pol["witness"]["key"]) == r.settle_key
+    else:
+        in_office = "exit" in pol and cbor_encode(pol["exit"]) == r.settle_key
+    if not in_office:
+        return "the %s key that settled it is not in office in the end state" % r.settled["by"]
+    roster = {m["xid"]: m for m in end["roster"]}
+    for name, role, need, approvers in r.rules:
+        live = 0
+        for x, keys in approvers.items():
+            m = roster.get(x)
+            if m is not None and role in m["roles"] and \
+                    keys & {cbor_encode(k) for k in m["keys"]}:
+                live += 1
+        if live < need:
+            return "rule %s: %d live approval(s), %d needed" % (name, live, need)
+    return None
 
 
 class Entry:
-    """status: settled | pending | rejected | established
+    """status: settled | pending | rejected | established | retired
     .step and .faults describe the first failing step."""
 
     def __init__(self, pos):
@@ -958,8 +1025,9 @@ class Entry:
         self.state = self.state_digest = self.entry_hash = None
         self.core_map = self.parsed = self.kind = self.body = None
         self.unreadable = False
-        self.assumed_quorum = False   # passed only because quorum is not checked
-        self.oracle = None            # quorum verdict taken from the vector
+        self.rules = []               # RuleCounts the first check applied
+        self.settle_key = None        # encoded key that signed the receipt
+        self.retired = None           # why the second check failed
         self.passed = []              # categories this entry passed
 
     def reject(self, step, faults):
@@ -1007,10 +1075,9 @@ def check_supplied_keys(e, keys, sigs, digest, old, cand, actor):
     return out, supplied
 
 
-def analyse(settled, pos, xid, prev, oracle=None, rival=False):
+def analyse(settled, pos, xid, prev):
     """One Settled record at sequence pos, against prev (the Entry at
-    pos - 1, settled) or None at 0. oracle: a quorum reason the vector
-    gives for this entry, or None."""
+    pos - 1, settled) or None at 0."""
     e = Entry(pos)
     e.settled = settled
     prior = prev.state if prev is not None else None
@@ -1029,12 +1096,12 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
         if pos == 0:
             return e.reject(2, [("founding-unreadable", "kind %r" % kind)])
         e.unreadable = "kind %r" % kind
-        return analyse_unreadable(e, settled, xid, prev, oracle)
+        return analyse_unreadable(e, settled, xid, prev)
     if kind == "group.policy" and pos > 0:
         c = classify_policy(body)
         if c == "unreadable":
             e.unreadable = "policy mech or visibility"
-            return analyse_unreadable(e, settled, xid, prev, oracle)
+            return analyse_unreadable(e, settled, xid, prev)
         # a malformed policy entry is reported by the shape rule it breaks
         # (sec. 15), which is step 3: step 2 still runs first.
         malformed = c.split(":")[1] if c.startswith("malformed:") else None
@@ -1060,8 +1127,13 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
     else:
         if kind == "group.found":
             return e.reject(2, [("kind-position", "group.found at %d" % pos)])
-        # sec. 14: group and seq are compared only when the body is a map
-        # that holds them in their shape; otherwise step 3 reports it.
+        # sec. 14 "Step 2 reads group and seq this way": only when the body
+        # is a map, and each field on its own. group is compared when the
+        # value under the text key "group" is a 32-byte string; seq when the
+        # value under the text key "seq" is an unsigned integer that fits in
+        # 64 bits. No other key stops either comparison, a key that is not
+        # text included (the closed-map rule is step 3). A field absent or
+        # of another shape is left to step 3.
         if isinstance(body, dict):
             g = body.get("group")
             if isinstance(g, bytes) and len(g) == 32 and g != xid:
@@ -1101,7 +1173,7 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
     for m in after:
         if len(m["keys"]) > 8:
             f4.append(("limit-member-keys", "a member has %d keys" % len(m["keys"])))
-        if len(m["roles"]) > 16:
+        if len(m["roles"]) > 64:
             f4.append(("limit-member-roles", "a member has %d roles" % len(m["roles"])))
     if prior is None:
         if len(new) > 64:
@@ -1123,11 +1195,31 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
         return e.reject(5, [(f.code, f.detail)])
     e.state = st
     e.state_digest = state_digest(st)
-    # step 6: rule and guard are quorum (not implemented); lockout; acceptance
+    # step 6: the rule for the kind (sec. 8), the role and key guard (sec.
+    # 8.3), the lockout guard (sec. 8.4), acceptance (sec. 8.5). The
+    # founding entry is counted by its own rule, which is met exactly when
+    # every key signs (acceptance) and the lockout guard passes (sec. 8.1).
     f6 = []
-    if oracle in QUORUM_REASONS:
-        e.oracle = oracle
-        f6.append((oracle, "taken from the vector: quorum is not implemented here"))
+    if prior is not None:
+        rules = prior["policy"]["rules"]
+        name = KIND_RULE[kind]
+        if name not in rules:
+            f6.append(("rule-absent", "no %s rule" % name))
+        else:
+            rc = count_rule(name, rules[name], prior, supplied)
+            e.rules.append(rc)
+            if len(rc[3]) < rc[2]:
+                f6.append(("rule-not-met", "rule %s: %d of %d" % (name, len(rc[3]), rc[2])))
+        if kind == "group.roster":
+            aff = affected_roles(prior, st)
+            for gname, r in sorted(rules.items()):
+                if gname == name or r["role"] not in aff:
+                    continue
+                rc = count_rule(gname, r, prior, supplied)
+                e.rules.append(rc)
+                if len(rc[3]) < rc[2]:
+                    f6.append(("guard-not-met", "rule %s on affected role %s: %d of %d" % (
+                        gname, r["role"], len(rc[3]), rc[2])))
     f6 += lockout(st)
     before_roles = {m["xid"]: set(m["roles"]) for m in prior["roster"]} if prior else {}
     sup = set(supplied)
@@ -1141,7 +1233,8 @@ def analyse(settled, pos, xid, prev, oracle=None, rival=False):
     if f6:
         e.state = None
         return e.reject(6, f6)
-    e.assumed_quorum = True
+    if prior is not None:
+        e.passed.append("quorum")
     # step 7
     if e.state_digest != body["state"]:
         e.state = None
@@ -1178,6 +1271,7 @@ def check_receipt(settled, e, prior, st, xid):
         key, label = prior["policy"]["exit"], "identikey/group/exit/v1"
     msg = transcript(label, xid, u64(st["seq"]), e.entry_hash, u64(t))
     e.receipt_transcript = msg
+    e.settle_key = cbor_encode(key)
     if verify_strict(key, sig, msg) is not None:
         return "receipt-invalid"
     if prior is not None and t > e.body["exp"]:
@@ -1185,9 +1279,8 @@ def check_receipt(settled, e, prior, st, xid):
     return None
 
 
-def analyse_unreadable(e, settled, xid, prev, oracle):
-    """sec. 15 checks 1 to 4. Check 3 is quorum and is assumed, or taken
-    from the vector."""
+def analyse_unreadable(e, settled, xid, prev):
+    """sec. 15 checks 1 to 4."""
     prior = prev.state
     pe = e.parsed
     # check 1 (parent; the sequence is the parent's plus one)
@@ -1196,24 +1289,29 @@ def analyse_unreadable(e, settled, xid, prev, oracle):
     seq = prior["seq"] + 1
     # check 2
     old = member_keys(prior["roster"])
-    f, _ = check_supplied_keys(e, settled["keys"], pe.sigs, e.sign_digest, old, None,
-                               pe.core["actor"])
+    f, supplied = check_supplied_keys(e, settled["keys"], pe.sigs, e.sign_digest, old, None,
+                                      pe.core["actor"])
     if f:
         return e.reject(2.2, f)
     e.passed.append("signatures")
-    # check 3
-    if oracle == "unreadable-not-approved":
-        e.oracle = oracle
-        return e.reject(2.3, [(oracle, "taken from the vector: quorum is not implemented here")])
+    # check 3: the signatures by old keys meet the policy rule before the
+    # entry (supplied keys that are not old are not counted).
+    rc = count_rule("policy", prior["policy"]["rules"]["policy"], prior, supplied)
+    e.rules.append(rc)
+    if len(rc[3]) < rc[2]:
+        return e.reject(2.3, [("unreadable-not-approved", "policy rule: %d of %d" % (
+            len(rc[3]), rc[2]))])
+    e.passed.append("quorum")
     # check 4
+    wkey = prior["policy"]["witness"]["key"]
     ok = settled["by"] == "witness" and verify_strict(
-        prior["policy"]["witness"]["key"], settled["receipt"],
+        wkey, settled["receipt"],
         transcript("identikey/group/settle/v1", xid, u64(seq), e.entry_hash,
                    u64(settled["time"]))) is None
     if not ok:
         return e.reject(2.4, [("unreadable-unsettled", e.unreadable)])
+    e.settle_key = cbor_encode(wkey)
     e.passed.append("receipt")
-    e.assumed_quorum = True
     e.status = "established"
     return e
 
@@ -1326,11 +1424,10 @@ def rec_encode(rec):
     return cbor_encode(rec)
 
 
-def evaluate(inp, xid, oracle_seq, oracle_reason, distrust):
-    """sec. 14.1 for one call. distrust: set of keys ('rival', i) or
-    ('chain', pos) whose assumed quorum is treated as not met."""
+def evaluate(inp, xid):
+    """sec. 14.1 for one call."""
     o = Outcome()
-    o.chain, o.rivals, o.assumed, o.oracle_used = [], [], [], False
+    o.chain, o.rivals = [], []
     now = inp["now"]
     nonce = bytes.fromhex(inp["nonce"]) if inp["nonce"] else None
     rec = {"v": 1}
@@ -1387,26 +1484,20 @@ def evaluate(inp, xid, oracle_seq, oracle_reason, distrust):
     prev = None
     stop = None
     for i, s in enumerate(bundle["entries"]):
-        orc = oracle_reason if oracle_seq == i else None
-        e = analyse(s, i, xid, prev, orc)
-        if e.oracle:
-            o.oracle_used = True
-        if e.status == "established" and ("chain", i) in distrust:
-            e.status, e.step, e.faults = "rejected", 2.3, [("unreadable-not-approved", "assumed")]
+        e = analyse(s, i, xid, prev)
         o.chain.append(e)
         if e.status != "settled":
             stop = e
             break
         prev = e
     settled = [e for e in o.chain if e.status == "settled"]
-    if stop is not None and stop.status == "established":
-        o.assumed.append(("chain", stop.pos))
     if stop is not None and stop.status == "rejected":
         o.stored = rec0
         return governs(rec) or finish("reject", seq=stop.pos, reasons=stop.reasons(),
                                       step=stop.step)
     all_settled = stop is None
-    # rivals (sec. 13)
+    # step 2: the rivals (sec. 13), each checked against the state at its
+    # parent, a settled entry the walk reached.
     by_hash = {e.entry_hash: e for e in settled}
     for j, s in enumerate(bundle.get("rival", [])):
         try:
@@ -1424,22 +1515,52 @@ def evaluate(inp, xid, oracle_seq, oracle_reason, distrust):
         if seq < len(o.chain) and r.entry_hash == o.chain[seq].entry_hash:
             o.rivals.append((j, seq, None))   # the chain's own entry: ignored
             continue
-        if r.status in ("settled", "established"):
-            o.assumed.append(("rival", j))
-            if ("rival", j) in distrust:
-                r.status = "rejected"
         o.rivals.append((j, seq, r))
+    # step 3, the second check (sec. 9.2): a rival below the end of the
+    # chain (its sequence is not past the chain's last settled entry) is
+    # checked again against the end state, the state at that entry. One
+    # that fails is retired evidence and is ignored. A rival whose parent
+    # is the last settled entry is not below the end. Applied in every
+    # bundle (sec. 13 "That holds in every bundle"); in a bundle whose
+    # chain does not reach the record it changes nothing, since such a
+    # rival could count only toward a finding. The end state is the bundle's
+    # own chain, which may run past the stored tip (or exist with no record
+    # at all); sec. 13 and 14.1 say so, though sec. 9.2 frames retirement
+    # by what the verifier "has verified" (its stored tip).
+    end = settled[-1] if settled else None
+    for _, seq, r in o.rivals:
+        if r is not None and r.status in ("settled", "established") and seq <= end.pos:
+            why = second_check(r, end.state)
+            if why:
+                r.status, r.retired = "retired", why
+            else:
+                r.passed.append("second-check")
     srivals = [(seq, r) for _, seq, r in o.rivals if r is not None and r.status == "settled"]
     urivals = [(seq, r) for _, seq, r in o.rivals if r is not None and r.status == "established"]
-    # step 3: merge findings
-    bys = {}
-    for e in settled:
-        bys.setdefault(e.pos, set()).add(e.entry_hash)
-    for seq, r in srivals:
-        bys.setdefault(seq, set()).add(r.entry_hash)
-    conflicts = sorted((s, sorted(h)[:2]) for s, h in bys.items() if len(h) >= 2)
-    unsup = [stop.pos] if stop is not None and stop.status == "established" else []
-    unsup += [s for s, _ in urivals]
+    # step 3, the chain reaches the record: the stored tip entry, or with
+    # no tip the stored head's entry, is a settled entry of the chain at its
+    # sequence. A tip carried only as a rival does not reach. A record with
+    # neither is reached by every chain.
+    def in_chain(ref):
+        return ref["seq"] < len(o.chain) and o.chain[ref["seq"]].status == "settled" \
+            and o.chain[ref["seq"]].entry_hash == ref["entry"]
+    if "tip" in rec0:
+        o.reached = in_chain(rec0["tip"])
+    elif "head" in rec0:
+        o.reached = in_chain(rec0["head"])
+    else:
+        o.reached = True
+    # step 4: merge the findings (none from a bundle that does not reach)
+    conflicts, unsup = [], []
+    if o.reached:
+        bys = {}
+        for e in settled:
+            bys.setdefault(e.pos, set()).add(e.entry_hash)
+        for seq, r in srivals:
+            bys.setdefault(seq, set()).add(r.entry_hash)
+        conflicts = sorted((s, sorted(h)[:2]) for s, h in bys.items() if len(h) >= 2)
+        unsup = [stop.pos] if stop is not None and stop.status == "established" else []
+        unsup += [s for s, _ in urivals]
     o.found_conflict = conflicts[0] if conflicts else None
     o.found_unsupported = min(unsup) if unsup else None
     rec = dict(rec)
@@ -1450,41 +1571,51 @@ def evaluate(inp, xid, oracle_seq, oracle_reason, distrust):
     if o.found_unsupported is not None:
         if "unsupported" not in rec or o.found_unsupported < rec["unsupported"]:
             rec["unsupported"] = o.found_unsupported
-    # step 4
+    # step 5
     g = governs(rec)
     if g:
         return g
     o.stored = rec0
-    # step 5
+    # step 6: a settled rival (or two) beside a pending entry
     if stop is not None and stop.status == "pending":
         if any(seq == stop.pos for seq, _ in srivals):
             return finish("reject", seq=stop.pos, reasons=["sibling-settled"])
+    # A rival extends the chain only when every chain entry is settled and
+    # the chain has no entry at its sequence. Several can (two settled
+    # rivals after the last entry, in a bundle that does not reach the
+    # record: the worked example of sec. 14.1). The one that is the tip at
+    # step 7 is the stored tip when one of them is; otherwise a single
+    # extending rival is.
     extending = [r for seq, r in srivals if all_settled and seq == len(o.chain)]
-    ext = extending[0] if len(extending) == 1 else None
-    # step 6
-    if "tip" in rec:
-        t = rec["tip"]
-        have = (t["seq"] < len(o.chain) and o.chain[t["seq"]].status == "settled"
-                and o.chain[t["seq"]].entry_hash == t["entry"]) or \
-            (ext is not None and ext.pos == t["seq"] and ext.entry_hash == t["entry"])
+    ext = None
+    if "tip" in rec0:
+        ext = next((r for r in extending if r.pos == rec0["tip"]["seq"]
+                    and r.entry_hash == rec0["tip"]["entry"]), None)
+    if ext is None and len(extending) == 1:
+        ext = extending[0]
+    # step 7
+    if "tip" in rec0:
+        t = rec0["tip"]
+        have = in_chain(t) or (ext is not None and ext.pos == t["seq"]
+                               and ext.entry_hash == t["entry"])
         if not have:
             return finish("reject", reasons=["tip-rollback"])
-    elif "head" in rec:
-        h = rec["head"]
-        if not (h["seq"] < len(o.chain) and o.chain[h["seq"]].status == "settled"
-                and o.chain[h["seq"]].entry_hash == h["entry"]):
+    elif "head" in rec0:
+        if not in_chain(rec0["head"]):
             return finish("reject", reasons=["head-rollback"])
-    # step 7
+    # step 8
     head = bundle.get("head")
     view = None
     if head is not None:
         hf = head_faults(head, o.chain, xid, now, nonce)
         if hf:
             return finish("reject", reasons=[c for c, _ in hf])
-        current = all_settled and ext is None and head["seq"] == len(o.chain) - 1
+        # sec. 10: current when the verdict is accept, the head is over the
+        # last entry, and no settled rival extends the chain.
+        current = all_settled and not extending and head["seq"] == len(o.chain) - 1
         view = {"seq": head["seq"], "entry_hash": head["entry"].hex(), "time": head["time"],
                 "age": max(0, now - head["time"]), "current": current}
-    # step 8
+    # step 9
     new = dict(rec0)
     if head is not None:
         sh = new.get("head")
@@ -1618,37 +1749,12 @@ def run_step(R, fname, cname, step):
     inp, exp = step["input"], step["expect"]
     xid = bytes.fromhex(inp["xid"])
     add = lambda check, status, detail="": R.add(fname, cname, check, status, detail)
-    oseq, oreason = None, None
-    if exp["verdict"] == "reject" and exp["reason"] in QUORUM_REASONS | {"unreadable-not-approved"}:
-        oseq, oreason = exp["seq"], exp["reason"]
-    a = evaluate(inp, xid, oseq, oreason, set())
+    a = evaluate(inp, xid)
     # per-entry categories
-    seen = set()
     for e in a.chain + [r for _, _, r in a.rivals if r is not None]:
         for cat in e.passed:
             add(cat, "pass", "entry %d%s" % (e.pos, " (rival)" if e not in a.chain else ""))
-    res = compare(a, exp, inp, xid)
-    if all(ok for _, ok, _ in res):
-        for check, ok, detail in res:
-            if a.oracle_used and check in ("verdict", "stored-record"):
-                add(check, "not checked", "agrees, given the vector's %s at %s (quorum is "
-                    "not implemented): %s" % (oreason, oseq, detail))
-            else:
-                add(check, "pass", detail)
-        return a
-    if a.assumed:
-        b = evaluate(inp, xid, oseq, oreason, set(a.assumed))
-        resb = compare(b, exp, inp, xid)
-        if all(ok for _, ok, _ in resb):
-            for (check, ok, detail) in res:
-                if ok:
-                    add(check, "pass", detail)
-                else:
-                    add(check, "not checked", "the vector's result needs %s to fail quorum, "
-                        "which is not checked here (with quorum assumed met: %s)" % (
-                            ", ".join("%s %s" % x for x in a.assumed), detail))
-            return a
-    for check, ok, detail in res:
+    for check, ok, detail in compare(a, exp, inp, xid):
         add(check, "pass" if ok else "fail", detail)
     return a
 
