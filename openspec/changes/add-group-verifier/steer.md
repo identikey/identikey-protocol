@@ -51,8 +51,11 @@ what the user said about them.
 
 ## Still open
 
-- A2 (the stored tip): the user asked on 2026-11-29 for it to be
-  explained again. No decision yet.
+- Nothing in this change. A2 (the stored tip) was explained again and
+  the user confirmed it on 2026-11-30: "yes, confirming all those
+  recs." The verifier's stored record holds the sequence and hash of
+  the last settled entry it has verified, and a log without that entry
+  is refused.
 - For later, not this change: an abort that works like a delayed send
   (the witness holds its receipt for a time, or a revocation window in
   which the signers who approved an entry can withdraw it).
