@@ -143,9 +143,14 @@ that also signs.
   durably before the receipt is signed. Uniqueness of the row is what
   decides a race.
 - The row stores the time. Ed25519 is deterministic, so the receipt
-  can be signed again from the row after a crash, and a repeated
-  request gets the same bytes. The witness never has to choose a
-  second time for an entry, so a retry cannot land after `exp`.
+  is a function of the row and the key. The profile therefore has no
+  state "reserved, receipt not yet made": the row is the decision, and
+  every route that needs the receipt (a repeated settle, the read
+  route) signs from the row. The row, the tip, the state, and the
+  record's tip change in one durable write. A head over the new tip is
+  safe at once, because the entry it names can always be returned in
+  full. A finding stored after a row does not strand the row (first
+  advise, T3).
 - The row stores the entry. A witness that settled an entry nobody
   else kept can give it back. Without that a sequence could be settled
   with no entry to show, and the group would be stuck.
@@ -155,19 +160,58 @@ that also signs.
   standard's advice that a witness replaced through the exit path "may
   not know of it. Tell it, where you can" (§9.2).
 - A receipt under its own key that the register lacks is taken as its
-  own. That is the safe reading whether the cause is a lost row or a
-  stolen key.
+  own row, and it puts the witness into recovery for that key: no new
+  receipt and no head until the operator has established that the
+  register is complete and the key signs nowhere else. Importing the
+  one receipt that showed the gap does not show there is no other
+  (first advise, T4).
+- An unreadable entry is never a row and never the tip, at a witness
+  or at a registrar. §9.2 says an unreadable entry is never one of the
+  chain's settled entries, and no state can be computed after it. Both
+  services keep it as a rival, and both go on taking evidence against
+  readable ancestors, so that a finding at a lower sequence is not
+  hidden (first advise, T2). The first draft had a registrar stop at an
+  unreadable tip. That was wrong.
 
 ### F9. A witness under a finding signs nothing
 
-A witness that holds a conflict or an unsupported sequence for a group
-signs no receipt and no head for it. Under a finding nothing new is
-authorized (§9.3, §15). A fresh head from the witness would let a
-relying party that has not seen the rival treat a grant as live.
+A witness whose record holds a conflict or an unsupported sequence for
+a group writes no new row with its own key and signs no head for it.
+Under a finding nothing new is authorized (§9.3, §15). A fresh head
+from the witness would let a relying party that has not seen the rival
+treat a grant as live.
 
 This is the one place the profile makes a witness do less than the
 group standard strictly forces. It follows from the witness being a
-verifier. It is listed for the orchestrator as a decision made here.
+verifier. The first advise found it defensible for a witness that
+holds the group's chain, and unsafe for one that is still being given
+it. F16 answers that.
+
+### F16. A witness comes to serve a group whole, by its operator's act
+
+Found by the first advise (T1). The first draft let any caller hand a
+new witness a group's chain one entry at a time. While the witness
+held a prefix, a rival made with keys the group had since replaced
+counted against that prefix, and F9 turned it into a permanent refusal
+to serve the group. The caller needed no current key.
+
+Chosen: no route builds a witness's first chain. A witness serves a
+group because it settled the founding entry, or because its operator
+admitted the group with a bundle of the whole log and a tip the owners
+gave. The witness verifies that bundle from a record holding that tip
+(the caller-given tip of §9.2), and writes every row at once. A rival
+that the full chain retires is retired before the witness judges
+anything.
+
+Rejected: an "initializing" state on the public route, in which only
+extending entries are taken. Rows are immutable, so an entry of
+another branch delivered first would be kept, and the witness could
+never reach the tip its operator named.
+
+Cost: the incoming witness of a replacement needs an act by its
+operator. The owners have to deal with that operator anyway to be
+served. What is left is the trust in the tip the operator is given,
+which the standard states.
 
 ### F10. The witness serves a head only over its tip, and a new one each time
 
@@ -208,34 +252,40 @@ witness's operator does not hold?
 
 An operator that under-reports would make a group look independent if
 absence from its list counted for anything. So it counts for nothing.
-The profile sorts keys three ways for the person running the test:
+The client keeps three sets for the person running the test:
 
-- **held**: the operator said so, or the person knows it;
-- **outside**: the person knows where the key is, because it is their
-  own key in a store the operator cannot use, or they have another
-  member's word;
-- **unknown**: everything else.
+- `H`, held: the operator said so, or the person knows it. A key
+  leaves `H` only by the person's explicit act;
+- `O`, the person's own keys that are outside the operator's hands;
+- `V`, keys another member has vouched for.
 
-`independent` is reached only through keys that are outside. The
-operator's statement can move the result from `not-shown` to
-`dependent` and in no other direction. Tooling treats `not-shown` as
-it treats `dependent`.
+`independent` is reached only through `O`. The first draft let another
+member's word count toward it. The first advise (T7) pointed out that
+this is an input other than the tester's own knowledge, and the
+campaign's instruction names only "a member's own knowledge of the
+keys in its wallet". So the word of others now gives a separate
+result, `on-word`, which tooling treats as it treats `dependent`.
+
+The same review found that an operator's answer could move the result
+toward `independent` by omitting a key it had listed before, which
+removed the disqualifier from a key already claimed as outside. `H` is
+now kept by the client and an answer only adds to it.
 
 Consequences that were accepted:
 
+- For a group whose `policy` rule needs several people, no one of them
+  ever sees `independent`. The honest result is `on-word`. Nobody can
+  know that another person's key is outside an operator's hands, and
+  the profile does not pretend otherwise.
 - No statement on the wire proves a key is outside. A signature by the
   key does not, because an operator that held the key could make it.
   So the profile defines no member attestation.
 - The custody statement is not signed. A forged or misdirected answer
-  can only add keys to `held`, which is a false alarm. A signature
-  would add a second use of the witness key and establish nothing the
-  test needs.
-- The result is per person. In a group of several owners, one owner
-  sees `independent` only with the word of enough others.
+  can only add keys to `H`, which is a false alarm. A signature would
+  add a second use of the witness key and establish nothing the test
+  needs.
 - The exit key is reported on its own line. The rule being meetable
   is not enough to leave: the entry also needs an exit receipt (§9.4).
-  A policy with no exit key, or one whose exit key the operator holds,
-  is shown as such.
 
 The custody route takes keys and not a group, so the test can run on a
 founding roster before the group exists.
@@ -277,14 +327,22 @@ hand now, with no implementation, would fix bytes nobody has run.
 - The crate has no register and no store. Those are the witness's and
   the registrar's own.
 
-## Open points for the reader
+## After the first advise
 
-1. F9: is it right that a witness under a finding signs no head?
-2. F6: is the permitted refusal of a retired rival sound, given that
-   the second check reads the end state of the served chain?
-3. F4: is defining "open" by the four §17.1 names enough, given §14
-   does not order the rules inside step 6?
-4. F14: is there any statement by an operator, or any answer from a
-   server, that can move the test to `independent`?
+`reviews/2026-12-02-advise-astra.md`, send-back at `d8b2dcf`, seven
+required changes. Each is answered in the draft:
+
+| | Required change | Where it is answered |
+|---|---|---|
+| T1 | A new witness could be stopped for good by a historical rival delivered while it held a prefix | Draft 6.3 (admission), 6.7 step 1, 9. Design F16. Cases `witness-admission`, `witness-no-partial-chain`, `witness-not-serving`. |
+| T2 | An unreadable entry was treated as a settled entry and a tip, and a registrar stopped taking evidence after one | Draft 3, 5.1, 5.2 rule 6, 5.8 step 6, 6.2, 6.7 step 6. Cases `entry-unreadable-rival`, `entry-after-unreadable`, `entries-unreadable`, `entries-lower-finding`. |
+| T3 | The reservation lifecycle | Draft 6.1, 6.2, 6.4 rule 2, 6.5 steps 3, 9, 10, 6.8. Cases `settle-resume-by-read`, `settle-resume-by-head`, `settle-row-is-one-write`, `settle-then-finding`. |
+| T4 | An unknown own receipt must force a recovery decision | Draft 6.7 last paragraph, 6.10. Cases `entries-own-receipt-unknown`, `recovery-not-left-by-import`, `recovery-still-reads`, `entries-other-key-receipt`. |
+| T5 | The merge example could not work | Draft 5.5 steps 3 and 5, 5.7, 8.1. Cases `proposal-merge`, `proposal-without-proposer`, `proposal-merge-atomic`, `proposal-repeat-after-settle`. |
+| T6 | Founding delivery, delivery statuses, catch-up order | Draft 5.8 steps 1 to 6, 6.7, 8.2 step 3, 8.5. Cases `founding-delivered`, `group-unknown`, `entries-out-of-order`, `entries-statuses`, `client-head-past-chain`. |
+| T7 | `independent` could rest on another member's word, and an operator's omission could move the result | Draft 10.3, 10.4. Design F14. Cases `independence-on-word`, `independence-held-is-kept`. |
+
+The reader's non-blocking note on F6 (a refused retired rival may
+count again later) is now in the draft, 5.2 rule 4.
 5. Does any sentence of the draft change, or appear to change, a rule
    of the group standard?

@@ -5,7 +5,7 @@
 **Profile of:** [`identikey-group-v1.md`](identikey-group-v1.md), called
 "the group standard" here. A section sign with no document name (§9.2,
 §14.1) is a section of the group standard. A section of this document
-is written "section 6.3 here".
+is written "section 6.4 here".
 **Does not specify:** any rule a verifier applies, an approval
 ceremony, how a caller is authenticated, the anchor, or quorum exit.
 **Implemented by:** nothing yet. identikey-core is to host a registrar
@@ -95,7 +95,7 @@ Proposal  := { "op": bstr,                    ; a signed entry, §4.3
 
 Signature := { "key": Key, "sig": bstr }      ; 64 bytes, over sign_digest
 
-Placed    := { "tip": Tip,
+Placed    := { ? "tip": Tip,                 ; the server's tip afterwards
                "placed": "chain" / "rival" / "known" / "ignored" }
 
 Service   := { "profile": "identikey-group-service-v1",
@@ -142,20 +142,31 @@ document adds three names for its result.
 
 An open entry has passed step 4 of §14. So every signature it carries
 verifies under a candidate key, no key signs twice, and the proposer
-is a member and has signed (§4.4). Nobody but a member can put an
+is a member and has signed (§4.4). Every entry a service is given
+carries its proposer's signature, and nobody but a member can put an
 entry after the founding one into a service.
 
-The group standard does not fix which rule is reported when one step
+"Open" is the verifier's first failing rule and not a promise. The
+group standard does not fix which rule is reported when one step
 breaks several (§14). So an entry that lacks signatures and also
 breaks the lockout guard may be reported either way, and one whose
 state digest is wrong is not found out until its signatures are
 complete, because the digest is step 7. A registrar may therefore hold
 an open proposal that can never be approved. That costs storage and
-nothing else: the proposal lapses at its `exp`. A client does not take
-"open" as a promise (section 8.3 here).
+nothing else: the proposal lapses at its `exp`, and a completed entry
+still has to pass every step (section 8.3 here).
 
 A **settled** entry is an approved entry with a settlement record
-(§9), or an unreadable entry that passes the four checks of §15.
+(§9). The chain a service holds is made of settled entries and of
+nothing else, and a service's **tip** is the last of them.
+
+An **established unreadable entry** is an entry the service cannot
+read that passes the four checks of §15 against the state at its
+parent. It is not a settled entry and is never part of a chain or a
+tip (§9.2): a service cannot compute the state after it. A service
+keeps it as a rival, whatever its parent is, the tip included (§13).
+
+---
 
 ---
 
@@ -196,7 +207,8 @@ For each group:
 - The **served chain**: settled entries from sequence 0, each the
   child of the one before. Its last entry is the registrar's **tip**.
 - **Rivals**: settled entries that are not in the served chain and
-  whose parent is.
+  whose parent is, and established unreadable entries whose parent is
+  in the served chain (section 3 here).
 - **Proposals**: entries that are open or approved against the state
   at the tip and are not settled. A group with no settled founding
   entry has at most one, its founding proposal.
@@ -219,10 +231,10 @@ A registrar does these things.
 
 1. **It checks before it stores.** It stores a proposal only when the
    entry is open or approved against the state at its tip. It stores a
-   settled entry only when the entry is settled against the state at
-   its parent, and the parent is an entry of the served chain. It
-   stores a founding entry only when the entry bytes hash to the XID
-   in the path (§3). This is not trust. One invalid entry in a served
+   settled entry, or an established unreadable entry, only when the
+   entry is that against the state at its parent, and the parent is an
+   entry of the served chain. It stores a founding entry only when the
+   entry bytes hash to the XID in the path (§3). This is not trust. One invalid entry in a served
    chain makes every verifier reject the bundle (§14.1), so a
    registrar that stored without checking could be stopped by anyone.
 2. **The served chain only grows.** A delivered settled entry whose
@@ -243,17 +255,26 @@ A registrar does these things.
    Every verifier given the registrar's bundle would ignore it. This
    bounds what holders of replaced keys can make a registrar store. A
    registrar is not required to run the second check, and one that
-   does not stores every rival.
+   does not stores every rival. A rival that is retired today can
+   count again if the chain later names the same keys again (§9.2). A
+   registrar that refused it does not have it then, and whoever holds
+   it delivers it again.
 5. **It serves one chain.** A settled entry whose parent is not in the
    served chain is refused (`parent-unknown`). A client whose stored
    tip is on another chain is refused by its own verifier
    (`tip-rollback`), and section 8.6 here says what it does.
-6. **It stops at an entry it cannot read.** A settled entry that the
-   registrar cannot read and that passes the four checks of §15 is
-   stored like any other, in the chain or as a rival. When it is the
-   tip, the registrar cannot check anything after it. It refuses
-   proposals and further entries for the group (`group-unsupported`)
-   and goes on serving the log.
+6. **An entry it cannot read is a rival and never the tip.** An
+   established unreadable entry is stored as a rival and served, also
+   when its parent is the tip. The tip does not move to it. The
+   registrar goes on checking, storing, and serving everything it can
+   read: a proposal at the tip, a settled entry that extends the
+   chain, and a rival beside any entry of the chain. A verifier given
+   the bundle makes the findings and puts them in order (§14.1), and a
+   registrar that turned evidence away after an unreadable entry would
+   hide a finding at a lower sequence. What a registrar cannot store
+   is a successor of the unreadable entry: its parent is not in the
+   chain (`parent-unknown`). A group that has moved past what a
+   registrar can read uses one that reads it.
 7. **Its limits are its operator's.** A registrar may refuse a request
    for a limit of its own (`limit`). A registrar that turns away a
    rival for a limit hides a finding from its readers, and its operator
@@ -283,10 +304,11 @@ Returns a `LogBundle` (§13). The response body is the bundle, and a
 client gives those bytes to its verifier unchanged.
 
 - `entries` is the served chain, from sequence 0 to the tip.
-- `rival` is every stored rival, ordered by sequence and then by entry
-  hash. It is absent when there is none.
+- `rival` is every stored rival, settled or unreadable, ordered by
+  sequence and then by entry hash. The sequence of a rival is its
+  parent's plus one. `rival` is absent when there is none.
 - `head` is optional. A registrar may attach a head it got from the
-  witness (section 6.5 here). It attaches only a head that names its
+  witness (section 6.6 here). It attaches only a head that names its
   tip and that verifies under the witness key of the state at the tip
   (§10). A head over an earlier entry authorizes nothing (§10), so a
   registrar leaves it out.
@@ -321,22 +343,34 @@ The registrar decodes the entry and takes these steps in order.
    tip, or the request is refused (`parent-not-tip`, with the tip). A
    client that gets this fetches the log and builds the proposal again
    on the new tip.
-3. **The check.** The entry is open or approved (section 3 here), or
-   the request is refused: `entry-rejected` with the verifier's
-   reason, or `unreadable` when the registrar does not implement the
-   entry's kind or mechanism.
+3. **The check.** The entry as the request carries it is open or
+   approved (section 3 here), or the request is refused:
+   `entry-rejected` with the verifier's reason, or `unreadable` when
+   the registrar does not implement the entry's kind or mechanism. So
+   every submission carries the proposer's signature, the first and
+   any later one: an entry signed only by another member fails
+   `actor-not-signer`. A member who wants to add a signature and does
+   not have the proposer's uses section 5.7 here.
 4. **Expiry.** An entry whose `exp` is earlier than the registrar's
    clock is refused (`expired`). A founding entry has no `exp`.
 5. **Store or merge.** A new entry is stored. For an entry the
    registrar already holds as a proposal, the signatures are merged:
    the stored proposal gains each signature of the request whose key
    it does not yet have. A key that the stored proposal has with a
-   different signature refuses the request (`key-signed`), and nothing
-   is merged. The merged entry is checked again as in step 3.
+   different signature refuses the request (`key-signed`). The merged
+   entry is checked again as in step 3. The merge is all or nothing: a
+   request that is refused at any point leaves the stored proposal as
+   it was.
 
-So submitting the same proposal twice changes nothing and answers 200,
-and two members who each submit the same entry with their own
-signature end with one proposal that has both.
+A proposal the registrar holds with the status `superseded` or
+`expired` is not merged into. The request is refused as steps 2 and 4
+say.
+
+So submitting the same proposal twice changes nothing and answers 200.
+A proposer submits an entry with its own signature. A second member
+who fetched it, added a signature, and submits the entry with both
+signatures ends with one proposal that has both, and so does one who
+sends the one signature by section 5.7 here.
 
 Two different entries with one parent are two proposals. A registrar
 holds both. At most one of them can be settled by an honest witness
@@ -405,8 +439,9 @@ is `open` or `approved`, and:
   §5.4 that the added signature breaks refuses the request
   (`entry-rejected`, with that reason).
 
-A signature the proposal already has, by the same key with the same
-bytes, changes nothing and answers 200. A different signature by a key
+A refused request leaves the proposal as it was. A signature the
+proposal already has, by the same key with the same bytes, changes
+nothing and answers 200. A different signature by a key
 that has already signed is refused (`key-signed`).
 
 A proposal that is `settled` answers 200 with its view and adds
@@ -428,27 +463,41 @@ This is how every settled entry reaches a registrar: a founding entry,
 an entry the witness has just settled, an entry settled with an exit
 receipt, and a rival.
 
-1. The registrar finds the entry's parent. A founding entry has none,
-   and its entry bytes hash to the XID in the path. For any other
-   entry the parent is an entry of the served chain, or the request is
-   refused (`parent-unknown`, with the tip). A client delivers a run
-   of entries in sequence order.
-2. An entry the registrar already holds, in the chain or as a rival,
-   answers 200 with `placed` `known`. The request's signatures and
-   receipt are not merged: several receipts for one entry are one
+1. **A founding entry.** It has no parent, and its entry bytes hash
+   to the XID in the path, or the request is refused
+   (`entry-rejected`, `xid-mismatch`). When the registrar holds no
+   chain for the XID and the entry is settled (step 4), it becomes the
+   chain, at sequence 0: status 201, `placed` `chain`, and `tip` is
+   sequence 0 with its entry hash. A founding proposal the registrar
+   held for the XID becomes `settled`. When the registrar already
+   holds that founding entry, the answer is step 3's. No second
+   founding entry exists for an XID (§3).
+2. **Any other entry.** Its parent is an entry of the served chain, or
+   the request is refused (`parent-unknown`, with the tip, or with no
+   `tip` when the registrar holds no chain). A client delivers a run
+   of entries in ascending sequence order.
+3. **An entry the registrar already holds**, in the chain or as a
+   rival, answers 200 with `placed` `known`. The request's signatures
+   and receipt are not merged: several receipts for one entry are one
    settlement record (§9), and which one a bundle carries does not
    change replay.
-3. The entry is settled against the state at its parent (section 3
-   here), or the request is refused. A failure of steps 1 to 7 is
-   `entry-rejected` with the verifier's reason. An approved entry
+4. **The check.** The entry is settled against the state at its
+   parent, or is an established unreadable entry there (section 3
+   here), or the request is refused. A failure of steps 1 to 7 of §14
+   is `entry-rejected` with the verifier's reason. An approved entry
    whose receipt is not a settlement record is `not-settled` with the
    pending cause (§17.1). An unreadable entry that fails a check of
    §15 is `entry-rejected` with that reason.
-4. When the parent is the tip, the entry extends the chain: `placed`
-   is `chain`. The proposals at the old tip that are not this entry
-   become `superseded`.
-5. Otherwise the entry is a rival: `placed` is `rival`, or the request
-   is refused with `retired` under rule 4 of section 5.2 here.
+5. **A settled entry whose parent is the tip** extends the chain:
+   status 201, `placed` `chain`, and it is the new tip. The proposals
+   at the old tip that are not this entry become `superseded`.
+6. **Anything else is a rival**: a settled entry whose parent is an
+   earlier entry of the chain, and an established unreadable entry
+   whatever its parent. Status 201, `placed` `rival`, and the tip is
+   as it was. Or the request is refused with `retired` under rule 4 of
+   section 5.2 here.
+
+`tip` in the answer is the registrar's tip after the request.
 
 A registrar judges a receipt as §9 says and compares its time with the
 entry's `exp` only. It does not compare a receipt's time with its own
@@ -465,29 +514,81 @@ admissible key or the entry is refused.
 
 A witness is one party for each key it holds, however many processes
 serve it. Every rule below is on that party. Processes that share a
-witness key share one register (section 6.2 here), and a write to it
-is seen by all of them before any of them signs.
+witness key share one register (section 6.2 here).
+
+For one group, a witness handles a request to settle, a delivered
+entry, and a request for a head one at a time with respect to the
+register: each sees the whole result of those before it, and none sees
+part of one.
 
 ### 6.2 What a witness holds
 
 - Its witness keys.
-- For each group, the **register**: one row for a sequence, holding the
-  sequence, the entry hash, the receipt's time, which key settled it
-  (the witness's own or another admissible key), and the settled entry
-  itself. A row is never changed and never removed for as long as the
-  witness holds the key.
+- The groups it **serves** (section 6.3 here).
+- For each group it serves, the **register**: one row for a sequence.
+  A row holds the sequence, the entry hash, the receipt's time, which
+  key settled the entry (the witness's own or another admissible key),
+  and the entry itself with its keys. A row for another key's
+  settlement also holds that receipt. A row is never changed and never
+  removed for as long as the witness holds the key.
 - The rows of a group, from sequence 0 with no gap, are the witness's
-  **chain**. The last is its **tip**. The witness keeps the state at
-  the tip.
+  **chain**. Every one is a settled entry. The last is its **tip**.
+  The witness keeps the state at the tip.
 - The stored record of §14 for the group, which the witness keeps as a
-  verifier does. Its tip is the witness's tip.
+  verifier does. Until the record holds a finding, its tip is the
+  witness's tip. Once it holds one, the record changes only as §14.1
+  says: findings are merged, and its tip and head stay as they were.
+  The register still takes rows after that (section 6.7 here).
 
-The register holds the entry and not only its hash. A witness that
-settled an entry nobody else kept is then able to give it back
-(section 6.7 here). Without that, a group could be left with a
-sequence that is settled and an entry nobody can show.
+**A row with the witness's own key is a decision, and its receipt is
+not separate state.** The receipt is the Ed25519 signature of the
+transcript of §9 over the XID and the row's sequence, entry hash, and
+time. Ed25519 gives the same bytes each time. So a witness that has
+the row and the key can produce the receipt whenever it is asked, and
+there is no state in which a row exists and its receipt is lost.
+Wherever this document says a witness returns a `Settled` for such a
+row, it signs from the row if it has not kept the signature.
 
-### 6.3 Rules
+The row holds the entry and not only its hash. A witness that settled
+an entry nobody else kept is then able to give it back (section 6.8
+here). Without that, a group could be left with a sequence that is
+settled and an entry nobody can show.
+
+### 6.3 Which groups a witness serves
+
+A witness comes to serve a group in one of two ways.
+
+- **It settles the group's founding entry** (section 6.5 here). Its
+  chain starts at that row.
+- **Its operator admits the group.** The operator gives the witness a
+  bundle of the group's log and a tip, a sequence and an entry hash,
+  that the operator has learned from the group's owners. The witness
+  verifies the bundle as §14 says, starting from a record that holds
+  that tip and nothing else (§9.2). The verdict is accept, and the
+  last entry of the bundle's chain is the admitted tip, or the group
+  is not admitted. On admission the witness writes a row for every
+  entry of that chain, all at once.
+
+Admission is an act of the operator and is not a route of this
+document. No route builds a witness's first chain for a group. A
+witness that does not serve a group answers every route for it with
+`unknown-group`, and stores nothing.
+
+The reason is the order of arrival. A witness that built its first
+chain from entries delivered one at a time by any caller would hold a
+prefix for a while. A rival made with keys the group has since
+replaced counts against that prefix (§9.2), and a caller who delivered
+it then would put a permanent finding into the witness, which could
+never serve the group. The whole chain, with a tip the owners gave,
+retires such a rival before the witness judges anything.
+
+What is left is the trust in the admitted tip. An operator that admits
+a group on a tip from the wrong source starts its witness on the wrong
+chain, like any verifier started with a wrong tip (§9.2). A tip that
+is behind the group's real end leaves the witness exposed, as a
+verifier that is behind, to keys replaced after it.
+
+### 6.4 Rules
 
 1. **One entry for a sequence.** A witness signs a receipt for at most
    one entry at a sequence of a group (§9). That holds while it is in
@@ -495,45 +596,50 @@ sequence that is settled and an entry nobody can show.
    restores, and changes of software. It holds for a sequence where
    another admissible key settled the entry: once the witness has a
    row there, it signs nothing else at that sequence.
-2. **The row comes first.** Before a receipt signature exists, the row
-   for it is written durably: it survives a crash of the process and
-   of the machine. Two requests to settle different entries at one
+2. **The row comes first, and it is one write.** Before a receipt
+   signature exists, its row is written durably: it survives a crash
+   of the process and of the machine. The row, the new tip, the state
+   at the tip, and the record's tip change in that one write, or none
+   of them does. Two requests to settle different entries at one
    sequence race for one row, and the store lets one of them write it.
-   The other is refused. A witness never signs and then records.
-3. **It validates before it signs.** A witness signs a receipt only
-   for an entry that is approved against the state at its tip (section
-   3 here), whose parent is the tip. It never settles an entry it
-   cannot read.
+   A witness never signs and then records.
+3. **It validates before it signs.** A witness writes a row with its
+   own key only for an entry that is approved against the state at its
+   tip (section 3 here), whose parent is the tip. It never settles an
+   entry it cannot read.
 4. **It is the witness in office.** The state at its tip names, as
    `policy.witness.key`, a key the witness holds. For a founding entry
    the entry itself names it. A witness signs a receipt and a head
    with that key and no other.
-5. **Expiry against its own clock.** The receipt's `time` is the
-   witness's clock when it writes the row. A witness does not settle
-   an entry whose `exp` is earlier than that time. It never writes a
-   time other than its clock's: not the time of the request, and not a
-   time a caller gives.
+5. **Expiry against its own clock.** The row's time is the witness's
+   clock when it writes the row. A witness does not settle an entry
+   whose `exp` is earlier than that time. It never writes a time other
+   than its clock's: not the time of the request, and not a time a
+   caller gives.
 6. **It does not choose.** A witness settles the first approved entry
    at its tip that it is asked to settle. It does not prefer one
    approved entry to another by what they say, or by who asks. An
    operator's limits (section 9 here) are not a choice between
    entries.
-7. **It stops under a finding.** A witness that holds a conflict or an
-   unsupported sequence for a group (§9.3, §15) signs no receipt and
-   no head for that group. Under a finding nothing new is authorized,
-   and a fresh head would tell a relying party otherwise.
+7. **It stops under a finding.** A witness whose record holds a
+   conflict or an unsupported sequence for a group (§9.3, §15) writes
+   no new row with its own key and signs no head for that group. Under
+   a finding nothing new is authorized, and a fresh head would tell a
+   relying party otherwise. A row written before the finding stands,
+   and its receipt can still be produced.
 8. **A head is over its tip.** A witness signs a head only over the
    last entry of its chain, never over an earlier one (§10). The
    head's `time` is its clock at signing.
 9. **Its clock is kept right.** An operator keeps a witness's clock
    synchronized with real time. The bound of §10.2 assumes it.
+10. **It stops when its register is in doubt.** Section 6.10 here.
 
 What a witness does not do: judge whether an entry is wise, ask who
 approved beyond checking the signatures, or hold an entry back for a
 time. An honest witness that is asked to settle an approved entry at
 its tip, within its operator's limits, settles it.
 
-### 6.4 `POST W/groups/{xid}/settle`
+### 6.5 `POST W/groups/{xid}/settle`
 
 Request: a `Proposal`. Response: a `Settled` whose `by` is `witness`,
 status 200.
@@ -542,49 +648,53 @@ The witness takes these steps in order.
 
 1. It decodes the entry (§14 step 1). A failure is `entry-rejected`
    with the verifier's reason.
-2. **A stored finding.** Refused (`group-conflict` or
-   `group-unsupported`, with the sequence).
-3. **An entry the register already has.** When the register has a row
-   with this entry hash and the witness's own receipt, the response is
-   that row's `Settled`: the same time and the same receipt as before.
-   Asking twice is harmless. When the row was settled by another key,
-   the request is refused (`sequence-settled`, with the sequence and
-   the entry hash), and the caller fetches the entry (section 6.7
-   here).
-4. **The parent.** A founding entry has none. For any other entry:
-   - the parent is the witness's tip, or
-   - the parent is an earlier entry of its chain. The register has
-     another entry at the sequence after it, and the request is
-     refused (`sequence-settled`, with the sequence and the entry hash
-     the register holds), or
-   - the parent is not in its chain. The request is refused
-     (`parent-unknown`, with the witness's tip). The caller delivers
-     the entries the witness lacks (section 6.6 here) and asks again.
-5. **In office.** Rule 4 of section 6.3 here, or the request is
+2. **A group it does not serve.** A founding entry goes on to step 6.
+   Any other entry is refused (`unknown-group`).
+3. **An entry the register already has.** When a row has this entry
+   hash and the witness's own key, the response is that row's
+   `Settled`: the same time and the same receipt bytes as before, with
+   the entry and keys the row holds. That holds under a finding and
+   during recovery, because the row was the decision. When the row
+   was settled by another key, the request is refused
+   (`sequence-settled`, with the sequence and the entry hash), and the
+   caller reads the entry (section 6.8 here).
+4. **Recovery or a finding.** Refused: `witness-recovering` (section
+   6.10 here), or `group-conflict` or `group-unsupported` with the
+   sequence.
+5. **The parent.**
+   - The parent is the witness's tip: go on.
+   - The parent is an earlier entry of its chain. The register has
+     another entry at the sequence after it. Refused
+     (`sequence-settled`, with that sequence and the entry hash the
+     register holds).
+   - The parent is not in its chain. Refused (`parent-unknown`, with
+     the witness's tip). The caller delivers the entries the witness
+     lacks (section 6.7 here) and asks again.
+6. **In office.** Rule 4 of section 6.4 here, or the request is
    refused (`not-witness`). For a founding entry a witness may also
    refuse a group its operator does not choose to serve
    (`unauthorized`).
-6. **The check.** The entry is approved against the state at the tip.
-   An open entry is refused (`not-approved`, with the reason). A
-   refused entry is `entry-rejected` with the reason. An entry the
-   witness cannot read is refused (`unreadable`).
-7. **Expiry.** Rule 5 of section 6.3 here, or `expired`.
-8. **The row.** The witness writes the row durably: the sequence, the
-   entry hash, the time, its own key, and the entry as presented. A
-   request that loses the race for the row starts again at step 3.
-9. **The receipt.** The witness signs the receipt of §9 over the XID,
-   the sequence, the entry hash, and the row's time. The entry is now
-   the tip, and the witness's stored record and state follow.
+7. **The check.** The entry is approved against the state at the tip,
+   or with no state before it for a founding entry. An open entry is
+   refused (`not-approved`, with the reason). A refused entry is
+   `entry-rejected` with the reason. An entry the witness cannot read
+   is refused (`unreadable`).
+8. **Expiry.** Rule 5 of section 6.4 here, or `expired`.
+9. **The row.** The witness writes the row as rule 2 of section 6.4
+   here says: the sequence, the entry hash, the time, its own key, and
+   the entry and keys as presented. For a founding entry the witness
+   serves the group from this write. A request that loses the race for
+   the row starts again at step 3.
+10. **The answer.** The `Settled` of the row, with its receipt.
 
-From step 8 on the entry is settled as far as the witness is
-concerned, whether or not the response reaches the caller. A crash
-between steps 8 and 9 loses nothing: the receipt is signed from the
-row when the entry is asked for again, and Ed25519 gives the same
-bytes.
+From step 9 on, the entry is settled and is the witness's tip, whether
+or not the answer reaches the caller. Nothing is left to finish after
+a crash: the next request for the same entry gets the row's `Settled`
+at step 3, the read route returns it (section 6.8 here), and a head is
+over it (section 6.6 here).
 
 The receipt covers the entry hash and not the signatures. The
-`Settled` the witness returns carries the signatures of the request
-that wrote the row.
+`Settled` carries the signatures of the request that wrote the row.
 
 Anyone who holds an approved entry may ask. The entry is
 self-authenticating: its signatures are the owners' decision that it
@@ -592,64 +702,89 @@ may be settled, and an approval cannot be withdrawn (§8.6). A member, a
 registrar, and an operator acting for a member call this route the
 same way. The response goes to the registrar by section 5.8 here.
 
-### 6.5 `POST W/groups/{xid}/head`
+### 6.6 `POST W/groups/{xid}/head`
 
 Request: `{ ? "nonce": bstr }`. The nonce is 32 bytes. An absent nonce
 is 32 zero bytes, which answers no challenge (§10). Response: the head
 map of §13, status 200.
 
 The witness signs the head of §10 over its tip, with its clock and the
-nonce given, under rules 4, 7, and 8 of section 6.3 here. It signs a
-new head for each request.
+nonce given, under rules 4, 7, 8, and 10 of section 6.4 here. It signs
+a new head for each request.
 
 Errors: `unknown-group`. `not-witness` when the state at the witness's
 tip does not name a key it holds. `group-conflict` and
-`group-unsupported` under a stored finding.
+`group-unsupported` under a finding. `witness-recovering`.
 
 A head can name an entry the caller's registrar does not have yet,
-because the witness's tip moves when the row is written. Section 8.2
-here says what a client does then.
+because the witness's tip moves when the row is written. Every entry a
+head can name is one the witness can return in full (section 6.8
+here). Section 8.2 here says what a client does then.
 
-### 6.6 `POST W/groups/{xid}/entries`
+### 6.7 `POST W/groups/{xid}/entries`
 
-Request: a `Settled`. Response: a `Placed`.
+Request: a `Settled`. Response: a `Placed`, whose `tip` is the
+witness's tip after the request.
 
-This is how a witness learns of a settled entry it did not settle:
-the entries of a group before the witness took office, and an entry
-settled with an exit receipt (§9.4). It is also how a witness is shown
-a rival.
+This is how a witness that serves a group learns of a settled entry it
+did not settle, above all one settled with an exit receipt (§9.4). It
+is also how a witness is shown a rival. It is not how a witness comes
+to serve a group (section 6.3 here).
 
-The witness checks the entry as a registrar does (steps 1 to 3 of
-section 5.8 here, against its own chain), and then:
+The witness takes these steps in order.
 
-- **It extends the tip.** The witness writes the row, with the key
-  that settled it, and the entry is the tip. `placed` is `chain`.
-- **It is beside an entry of the chain.** The witness judges it as a
-  verifier judges a rival of a bundle built on its chain (§13, §9.2).
-  A rival that is retired evidence is ignored: `placed` is `ignored`.
-  A settled rival, or an established unreadable one, is a finding. The
-  witness stores it in its record (§14.1): `placed` is `rival`. From
-  then on rule 7 of section 6.3 here applies.
-- **It is unreadable and extends the tip.** When it passes the four
-  checks of §15 the witness writes the row and stores the unsupported
-  sequence. It can check nothing after that entry and settles nothing
-  more for the group.
+1. **A group it does not serve.** Refused (`unknown-group`).
+2. **The parent** is an entry of the witness's chain, or the request
+   is refused (`parent-unknown`, with the tip). A founding entry is
+   the chain's own first entry or is refused (`entry-rejected`,
+   `xid-mismatch`).
+3. **An entry of its chain** answers 200 with `placed` `known`.
+4. **The check**, as step 4 of section 5.8 here, with the same
+   errors.
+5. **A settled entry whose parent is the tip.** The witness writes
+   the row, with the key that settled it and its receipt, as rule 2 of
+   section 6.4 here says. Status 201, `placed` `chain`. Under a
+   finding the row is still written, and the record's tip stays as
+   §14.1 says.
+6. **Anything else is a rival**: a settled entry beside an entry of
+   the chain, and an unreadable entry whatever its parent. The witness
+   judges it as a verifier judges a rival in a bundle built on the
+   witness's chain, against the witness's record (§13, §9.2, §14.1).
+   - A rival that is retired evidence, or that fails a check, shows
+     nothing: status 200, `placed` `ignored`.
+   - A settled rival beside an entry of the chain is a conflict. An
+     established unreadable rival is an unsupported sequence. The
+     witness merges the finding into its record as §14.1 says, a
+     finding at a lower sequence replacing a stored one of its kind
+     and both kinds kept side by side. `placed` is `rival`, with
+     status 201 when the record changed and 200 when it did not. From
+     then on rule 7 of section 6.4 here applies.
 
-A receipt under the witness's own key, on an entry the register does
-not have, is handled the same way. If the entry extends the tip, the
-witness writes the row and from then on treats the entry as one it
-settled. If it is beside the chain and counts, it is a conflict. Either
-the witness lost a row or its key is in other hands. Advice to
-operators: raise an alarm on both.
+A witness does not stop taking deliveries under a finding. A later
+delivery can show a finding at a lower sequence, and §14.1 has it
+govern.
 
-A witness that is new to a group is given the chain from sequence 0
-by this route before its first settlement. It is then in the position
-of any verifier on first contact (§9.2). Advice to operators: take a
-group's log from a source its owners name.
+A finding stops a witness for a group for good (§9.3). It takes
+evidence that counts against the chain the witness holds: keys that
+are in office at the end of that chain (§9.2). That is the freeze of
+the group standard, reaching one more verifier. Who delivers the
+evidence makes no difference to it.
 
-### 6.7 `GET W/groups/{xid}/entries/{seq}`
+**A receipt under the witness's own key that the register lacks.**
+The witness checks for this before step 5 and step 6. Such a receipt
+verifies under a key the witness holds, on an entry for which the
+register has no row with that key. Either the witness lost a row or
+its key signs somewhere else. The entry is handled as above: a row
+when it extends the tip, a finding when it is a rival that counts. In
+the same write the witness enters recovery for that key (section 6.10
+here). A receipt under another key never does this.
 
-Returns the `Settled` of the register's row at that sequence.
+### 6.8 `GET W/groups/{xid}/entries/{seq}`
+
+Returns the `Settled` of the register's row at that sequence: the
+entry and keys the row holds, with the receipt the row holds for
+another key's settlement, or the witness's own receipt, signed from
+the row. It answers the same under a finding and during recovery.
 
 A caller uses it when the witness has settled an entry that the
 caller's registrar lacks: after `sequence-settled`, or when a head
@@ -659,7 +794,7 @@ gets to the registrar (section 5.8 here).
 Errors: `unknown-group`. `unknown-sequence`, with the witness's tip,
 when the register has no row there.
 
-### 6.8 When a witness is replaced
+### 6.9 When a witness is replaced
 
 A witness **has verified its replacement** when the state at its tip
 names a witness key it does not hold.
@@ -669,7 +804,7 @@ names a witness key it does not hold.
 - It signs no head for the group. A head by a replaced key authorizes
   nothing for a verifier that has verified the replacement, and for a
   verifier that has not, it hides what came after (§9.1).
-- It keeps the register. Rule 1 of section 6.3 here holds for as long
+- It keeps the register. Rule 1 of section 6.4 here holds for as long
   as it has the key: a request to settle another entry at an old
   sequence is refused (`sequence-settled`).
 - Advice to operators: destroy the key once no group's state at the
@@ -680,23 +815,42 @@ own replacement and may not know of it (§9.2). Until it is shown the
 exit entry it may settle another approved entry at that sequence in
 good faith, and sign heads over the old prefix. A client that delivers
 an exit-settled entry to a registrar also delivers it to the outgoing
-witness (section 6.6 here), and to the incoming one with the chain
-before it.
+witness (section 6.7 here). The incoming witness comes to serve the
+group by admission (section 6.3 here), and the owners give its
+operator the log and the tip.
 
-### 6.9 Losing the register
+### 6.10 A register in doubt: recovery
 
-A witness that has lost rows cannot keep rule 1 of section 6.3 here by
-remembering. An operator does not start a witness from a store that
-may be older than its last receipt.
+A witness cannot keep rule 1 of section 6.4 here by remembering what a
+lost row said. A witness is **in recovery** for a key from the moment
+either of these is true:
 
-- A witness rebuilt from a group's published log writes a row for
-  every entry of that log (section 6.6 here), and its own receipts
-  among them become its rows again.
-- That recovers only what was published. A receipt the witness signed
-  and nobody delivered is not in any log. A witness that cannot rule
-  that out settles nothing more for the group. Its operator tells the
-  group's owners, and the group replaces the witness, through the exit
-  path if it must (§9.4).
+- its operator knows, or cannot rule out, that the register is older
+  than the last receipt the key signed: a restore, a lost volume, a
+  store started empty;
+- it is delivered a receipt under that key that its register lacks
+  (section 6.7 here).
+
+In recovery, for every group that key serves, the witness writes no
+new row with that key and signs no head (`witness-recovering`). It
+still takes deliveries, still returns the rows it has, and still
+answers again for an entry it has a row for. A rebuilt prefix is not
+evidence of what is current, so it signs no head over one.
+
+A witness leaves recovery only by an act of its operator, after the
+operator has established both of these:
+
+- the register holds a row for every receipt the key has signed.
+  Published logs show the receipts that were delivered somewhere. They
+  do not show one the witness signed and nobody delivered. Importing
+  the one receipt that exposed the gap does not show there is no
+  other, at the next sequence or in another group;
+- no other process or party can sign with the key.
+
+An operator that cannot establish both does not resume. It tells the
+owners of the groups the key serves, each group replaces the witness,
+through the exit path if it must (§9.4), and the key is destroyed.
+Section 6.9 here then applies.
 
 ---
 
@@ -723,17 +877,18 @@ cannot repair by retrying, a 5xx as `unavailable`.
 |---|---|---|---|
 | `malformed` | 400 | The path or the body is not what the route takes: not deterministic CBOR, not the shape, an unknown key, a path value that does not decode. | |
 | `unauthorized` | 403 | The operator does not serve this caller or this group (section 9 here). | |
-| `unknown-group` | 404 | The server holds nothing for the XID. | |
+| `unknown-group` | 404 | The registrar holds nothing for the XID, or the witness does not serve the group. | |
 | `not-founded` | 404 | The registrar holds a founding proposal and no settled founding entry. | |
 | `unknown-proposal` | 404 | The registrar holds no proposal with that entry hash. | |
 | `unknown-sequence` | 404 | The witness's register has no row at that sequence. | `tip` |
 | `parent-not-tip` | 409 | The entry's parent is not the registrar's tip. Build the proposal again on the tip. | `tip` |
-| `parent-unknown` | 409 | The entry's parent is not in the server's chain. Deliver the entries it lacks, in order. | `tip`, absent when the server has no chain |
+| `parent-unknown` | 409 | The entry's parent is not in the server's chain. Deliver the entries it lacks, in ascending order. | `tip`, absent when the server has no chain |
 | `sequence-settled` | 409 | The witness's register has an entry at that sequence, and will sign for no other. | `seq`, `entry` |
 | `key-signed` | 409 | The proposal already has a different signature by that key. | |
 | `not-witness` | 409 | The state at the witness's tip, or the founding entry, names no key this witness holds. | |
-| `group-conflict` | 409 | The server holds a conflict for the group (§9.3). | `seq` |
-| `group-unsupported` | 409 | The server holds an unsupported sequence for the group (§15). | `seq` |
+| `witness-recovering` | 409 | The witness is in recovery for its key and signs nothing new (section 6.10 here). | |
+| `group-conflict` | 409 | The witness's record holds a conflict for the group, and it is the governing finding (§9.3, §14.1). | `seq` |
+| `group-unsupported` | 409 | The witness's record holds an unsupported sequence for the group, and it is the governing finding (§15, §14.1). | `seq` |
 | `retired` | 409 | The registrar declined a rival that is retired evidence against its tip (§9.2). | |
 | `entry-rejected` | 422 | The entry fails the check for a reason more signatures do not cure. | `reason`: a rejection name of §17.1. `seq` where the verifier names one. |
 | `not-approved` | 422 | The witness was asked to settle an open entry. | `reason`: one of the four names of section 3 here |
@@ -748,9 +903,9 @@ server reports the first step of §14 that fails, as a verifier does,
 and where one step breaks several rules it may report any of them. A
 client does not depend on which.
 
-A refusal changes nothing on the server, with one exception that is
-not an error: a delivered rival that makes a finding is stored and
-answers 200 (section 6.6 here).
+A refusal changes nothing on the server. A delivered rival that makes
+a finding is not a refusal: it is stored and answers with a `Placed`
+(section 6.7 here).
 
 ---
 
@@ -768,7 +923,16 @@ call changes nothing that the first did not.
 | Add a signature | 200, nothing added. | Both are added. Two different signatures by one key: the first is kept and the second refused (`key-signed`). |
 | Ask the witness to settle | The same receipt, with the same time. | For one entry: one row, one receipt. For two entries at a sequence: one is settled, the other is refused (`sequence-settled`). |
 | Deliver a settled entry | 200, `known`. | For one entry: stored once. For two entries with one parent: the first extends the chain and the second is a rival. |
+| Read a settled entry from the witness | The same bytes. | |
 | Ask for a head | A new head each time. | |
+
+"Asked again" is for a request repeated while nothing else has
+changed. A proposal can change under a client between two calls. Once
+it is settled, a repeated submission or signature answers 200 with the
+`settled` view and adds nothing. Once it is `superseded` or `expired`,
+the repeat is refused (`parent-not-tip` or `expired`). A repeated
+request to settle is answered from the row whatever has happened
+since.
 
 ### 8.2 Reading a group
 
@@ -776,16 +940,29 @@ call changes nothing that the first did not.
    with the stored record, as §14 says. Keep the record the verifier
    returns. Keep the bundle a tip came from (§14.1).
 2. For an action that needs a current head (§10), ask the witness for
-   a head with a fresh random nonce (section 6.5 here), put that head
+   a head with a fresh random nonce (section 6.6 here), put that head
    in the bundle in place of any the registrar attached, and verify
    with the nonce. A bundle is one dCBOR map, and replacing its `head`
    member is not tampering: the head is signed, and the bundle as a
    whole is not.
 3. When the verifier rejects the head as `head-past-chain`, the
-   witness has settled an entry the registrar does not serve yet.
-   Fetch the bundle again. If the registrar still lacks the entry,
-   fetch it from the witness by its sequence (section 6.7 here),
-   deliver it to the registrar (section 5.8 here), and start again.
+   witness has settled entries the registrar does not serve yet. The
+   client catches the registrar up:
+   - Fetch the bundle again. The registrar may have them by now.
+   - If not, let `r` be the sequence of the registrar's tip and `h`
+     the sequence the head names. For each sequence from `r + 1` to
+     `h`, in ascending order, read the entry from the witness (section
+     6.8 here) and deliver it to the registrar (section 5.8 here). An
+     entry delivered out of order is refused (`parent-unknown`).
+   - Fetch the bundle again, ask the witness for a new head with a new
+     nonce, and verify. The chain may have moved again in the
+     meantime. The client repeats this step until the head names the
+     last entry of the bundle's chain, or gives up and reports that it
+     has no current head.
+
+   The client verifies everything it relays, as it verifies any
+   bundle. A witness's answer on the read route is not taken on
+   trust.
 
 A client learns the witness's base URL from its own configuration or
 from a registrar's `witnesses` hint (section 2.3 here). Either way it
@@ -810,23 +987,29 @@ trusts only what verifies under the key the group's state names.
 ### 8.4 Settling
 
 When a proposal is approved, any client may ask the witness to settle
-it (section 6.4 here). The client checks that the `Settled` it gets
+it (section 6.5 here). The client checks that the `Settled` it gets
 back is a settlement record for that entry (§9), and delivers it to
 the registrar (section 5.8 here). A registrar may do both steps itself
 for a proposal that becomes approved.
 
 When the witness answers `sequence-settled`, another entry holds that
-sequence. The client fetches it (section 6.7 here), delivers it to
-the registrar if the registrar lacks it, and reads the group again.
+sequence. The client reads it from the witness (section 6.8 here),
+delivers it to the registrar if the registrar lacks it, catching the
+registrar up in ascending order as section 8.2 here says, and reads
+the group again.
 
 ### 8.5 Founding
 
 A founding entry is signed by every key of its roster (§8.1). The
 signatures are collected as a founding proposal, under the group's
-XID, by sections 5.5 and 5.7 here, or outside any registrar. The entry
-is then settled by the witness it names (section 6.4 here) and
-delivered (section 5.8 here). The group exists at a registrar from
-that delivery.
+XID, or outside any registrar. The proposer submits the entry with
+its own signature (section 5.5 here), and each other key's signature
+is added by section 5.7 here. The entry is then settled by the witness
+it names (section 6.5 here), which serves the group from then on, and
+is delivered to the registrar (section 5.8 here). The group has a log
+at a registrar from that delivery. Before it, the log route answers
+`not-founded`, or `unknown-group` when the registrar was never given
+the proposal.
 
 Tooling runs the independence test of section 10.4 here on the founding
 roster and policy before the founders sign.
@@ -837,9 +1020,10 @@ roster and policy before the founders sign.
 proposal. The holder of the exit key signs the exit receipt of §9.4
 itself, with its own clock as the time, and no later than the entry's
 `exp`. No service takes part in that signature. The client delivers
-the `Settled`, whose `by` is `exit`, to the registrar, to the outgoing
-witness, and to the incoming witness after the chain before it
-(sections 5.8 and 6.6 here).
+the `Settled`, whose `by` is `exit`, to the registrar and to the
+outgoing witness (sections 5.8 and 6.7 here). The owners give the
+incoming witness's operator the log and its tip, and that operator
+admits the group (section 6.3 here).
 
 **A registrar that lacks the client's tip.** When the verifier refuses
 a registrar's bundle for the stored tip (`tip-rollback`), the client
@@ -865,9 +1049,27 @@ No route needs to know who its caller is for a group to be safe.
 - What a witness signs depends on the entry and its own register, and
   not on who asked.
 
-So an unauthenticated caller can do nothing to a group that a member
-could not have had done by handing the same bytes to anyone. The
-exposure that is left is load: storage at a registrar, and signing and
+So a caller can do to a group only what the bytes it holds can do in
+anyone's hands. Two things follow from the bytes and not from the
+caller, and this document does not count them as harm by a caller.
+
+- **An approved entry can be settled by whoever holds it.** The
+  owners' signatures authorize that (§8.6).
+- **Evidence that counts makes a finding.** A rival that counts
+  against the chain a witness holds stops that witness for the group
+  (rule 7 of section 6.4 here), and the same rival in a registrar's
+  bundle gives its readers a conflict or an unsupported sequence. That
+  takes keys in office at the end of that chain (§9.2). It is the
+  freeze and the stop of the group standard. A registrar is never
+  stopped by evidence. It stores it.
+
+One request would be harm by a caller if it were allowed: a rival
+delivered to a witness that holds only part of a group's chain. A
+witness has no such state. It comes to serve a group by settling the
+founding entry or by its operator's admission of the whole chain
+(section 6.3 here), and no route builds its first chain.
+
+The exposure that is left is load: storage at a registrar, and signing and
 storage at a witness. Three things bound it without authentication.
 Putting an entry after the founding one into a service takes a
 member's key (section 3 here). A rival takes keys that met a rule of
@@ -944,24 +1146,24 @@ The statement is evidence in one direction.
 A signature would not change this. It would show who made the
 statement, and the weakness is in what the statement can establish.
 An answer from the wrong server can add keys to `held`, which makes a
-group look dependent when it is not. That is a false alarm. It can
-never make a group look independent, because nothing in an answer
-does.
+group look dependent when it is not. That is a false alarm.
 
 What shows that a key is outside the operator's hands is knowledge of
-where the key is.
+where the key is, and only one party has it.
 
-- **A member knows its own keys.** A key that a member made in a store
-  the operator cannot use, and never gave to the operator, is outside.
-  Only that member knows it.
-- **A member's word to another.** One member may tell another that a
-  key of its seat is held that way. That is a person's word. A
-  signature by the key does not prove it, because an operator that
-  held the key could make that signature. Tooling that lets a person
-  rely on another's word says whose word it is.
-- Nothing else. A key is not outside because it is new, because it
-  was added by the route of section 5.7 here, or because a registrar
-  says so.
+- **A person knows their own keys.** A key that a person made in a
+  store the operator cannot use, and never gave to the operator, is
+  outside. Only that person knows it. This is the one kind of
+  knowledge the test below counts toward `independent`.
+- **Another member's word is not that knowledge.** One member may tell
+  another that a key of its seat is held that way. The other member
+  may be mistaken or may not be telling the truth, and a signature by
+  the key does not settle it, because an operator that held the key
+  could make that signature. The test reports such keys on their own
+  line and never counts them toward `independent`.
+- Nothing else counts. A key is not outside because it is new, because
+  it was added by the route of section 5.7 here, or because a
+  registrar says so.
 
 ### 10.4 The independence test
 
@@ -973,44 +1175,69 @@ cannot leave that witness without the operator, whatever its exit key
 The test is run by a client for the person using it, on a state: the
 founding roster and policy before founding, the state at the tip
 afterwards, and the resulting state of a proposal that changes the
-roster, the `policy` rule, or the witness. Its inputs are:
+roster, the `policy` rule, the witness, or the exit key.
 
-- the state: its roster and its `policy` rule;
-- `H`, the keys taken as held by the operator: the `held` of section
-  10.2 here from the witness the state names, and any key the person
-  knows the operator holds;
-- `O`, the keys taken as outside: the person's own keys that meet the
-  first point of section 10.3 here, and keys taken on another member's
-  word. A key in `H` is not in `O`.
+**What the client keeps.** For each operator, the client keeps three
+sets of keys for the person. It keeps them durably, beside the
+verifier's record.
 
-Every other key is unknown.
+- `H`, keys held by the operator. A key enters `H` when a custody
+  answer of section 10.2 here lists it, or when the person says the
+  operator holds it. A key leaves `H` only by the person's explicit
+  act. An answer that omits a key it once listed removes nothing: the
+  operator's silence is not evidence, now or later.
+- `O`, the person's own keys that are outside the operator's hands,
+  as the first point of section 10.3 here says. A key enters `O` only
+  by the person's own statement about a key that is in their own
+  store. No server's answer and no signature puts a key in `O`.
+- `V`, keys that another member has told the person are outside. A
+  key enters `V` only by the person's explicit act, and the client
+  records whose word it is.
 
-Let `n` be the number of members the `policy` rule needs in that state
-(§8). Among the members who hold the rule's role:
+A key that is in `H` counts as held, whatever else it is in. When a
+key the person put in `O` or `V` turns up in `H`, the client tells the
+person: one of the two statements is wrong.
 
-- a member is **outside** when at least one of its keys is in `O`;
+Every key that is in none of the sets is unknown.
+
+**The result.** Let `n` be the number of members the `policy` rule
+needs in the state (§8). Among the members who hold the rule's role:
+
 - a member is **inside** when every one of its keys is in `H`;
+- a member is **outside** when at least one of its keys is in `O` and
+  not in `H`;
+- a member is **vouched** when it is not outside and at least one of
+  its keys is in `V` and not in `H`;
 - otherwise it is **unknown**.
 
-The result is one of three.
+The client takes the first row that fits.
 
 | Result | When | Meaning |
 |---|---|---|
-| `independent` | at least `n` members are outside | The rule can be met with keys the operator does not hold, as far as this person knows. |
-| `dependent` | fewer than `n` members are outside or unknown | The rule cannot be met without the operator. The operator's own statement shows it. |
+| `independent` | at least `n` members are outside | The rule can be met with keys this person holds outside the operator. |
+| `dependent` | fewer than `n` members are not inside | The rule cannot be met without the operator. The operator's own statement, or the person's knowledge, shows it. |
+| `on-word` | at least `n` members are outside or vouched | The rule could be met without the operator if what other members said is true. Not shown. |
 | `not-shown` | otherwise | Nobody has shown this person enough keys that are outside. |
 
-The test fails safe. An operator that reports fewer keys than it holds
-moves members from inside to unknown. That can turn `dependent` into
-`not-shown`. It cannot produce `independent`, which is reached only
-through `O`. When the witness cannot be asked, `H` is what the person
-knows, and the result is `independent` or `not-shown` on the same
-terms.
+Only `independent` is a pass. A person holds the keys of one seat, or
+of a few, so the test passes for a person only where the `policy` rule
+can be met by seats that person holds: a sole owner, or a rule that
+needs one member. For a group whose rule needs several people, the
+honest result for each of them is `on-word` at best. That is not a
+shortfall of tooling. No party can know that another's key is outside
+an operator's hands.
 
-The result is per person. Two members of one group can get different
-results, because each knows its own keys. A group of several owners is
-shown independent to one of them only when that owner has the word of
-enough others, or when the rule needs one member and the owner is it.
+The test fails safe in each input.
+
+- An operator that reports fewer keys than it holds moves members from
+  inside to unknown. That can turn `dependent` into `not-shown` or
+  `on-word`. It cannot produce `independent`.
+- An operator's answer adds to `H` and never takes from it. So no
+  answer, and no change from one answer to the next, moves a result
+  toward `independent`. An answer can move a result away from it.
+- A member's word reaches `on-word` and no further.
+- When the witness cannot be asked, `H` is what the client already
+  keeps, and the result is computed the same way.
 
 The exit key is reported beside the result, because a rule that can
 be met is not enough to leave: the entry also needs an exit receipt
@@ -1020,8 +1247,8 @@ be met is not enough to leave: the entry also needs an exit receipt
 |---|---|
 | `none` | The policy has no `exit`. The group depends on its witness to leave its witness. |
 | `held` | The exit key is in `H`. |
-| `outside` | The exit key is in `O`. |
-| `unknown` | otherwise |
+| `outside` | The exit key is in `O` and not in `H`. |
+| `unknown` | otherwise, a key in `V` included |
 
 A group can leave its witness without the operator, as far as a person
 can know, when the result is `independent` and the exit is `outside`.
@@ -1032,12 +1259,14 @@ Requirements on tooling:
   a person approves a proposal that changes the roster, the `policy`
   rule, the witness, or the exit key. It shows the result and the exit
   line.
-- It treats `not-shown` as it treats `dependent` wherever it warns or
-  asks for confirmation. It never shows `not-shown` as a pass.
-- It does not put a key in `O` on an operator's statement, a
+- It treats `on-word` and `not-shown` as it treats `dependent`
+  wherever it warns or asks for confirmation. It never shows either as
+  a pass, and it says for `on-word` whose word each vouched seat rests
+  on.
+- It does not put a key in `O` or `V` on an operator's statement, a
   registrar's statement, or the key's own signature.
-- It says, for `independent`, which seats were counted on the person's
-  own keys and which on another's word.
+- It does not take a key out of `H` because a later custody answer
+  omits it.
 
 The test asks about the `policy` rule because that rule is the root
 (§8.2) and is the rule an exit has to meet (§9.4). It says nothing
@@ -1067,12 +1296,17 @@ Registrar:
 | `proposal-not-member` | An entry signed only by a key that is no member's. `entry-rejected`, and nothing is stored. |
 | `proposal-stale-parent` | An entry whose parent is not the tip. `parent-not-tip`, with the tip. |
 | `proposal-twice` | The same proposal twice. One proposal, 201 then 200. |
-| `proposal-merge` | One entry submitted by two members, each with its own signature. One proposal with both. |
+| `proposal-merge` | A proposer submits an entry with its signature. A second member submits the same entry with the proposer's signature and its own. One proposal with both. |
+| `proposal-without-proposer` | The same entry submitted with the second member's signature alone. `entry-rejected`, `actor-not-signer`, and the stored proposal is unchanged. |
+| `proposal-merge-atomic` | A submission with one new valid signature and one by a key that has signed differently. `key-signed`, and neither is merged. |
+| `proposal-repeat-after-settle` | A proposal submitted again after it settled. 200, `settled`, nothing added. After another entry settled at its sequence. `parent-not-tip`. |
 | `proposal-two-at-sequence` | Two entries with one parent. Both stored and both listed. |
 | `proposal-expired` | An entry whose `exp` has passed. `expired`. |
 | `proposal-unreadable` | An entry of a kind the registrar does not implement. `unreadable`. |
 | `founding-proposal` | A founding entry signed by one of three keys. Stored under its XID, `open`, and the log route answers `not-founded`. |
 | `founding-wrong-xid` | A founding entry under another XID. `entry-rejected`, `xid-mismatch`. |
+| `founding-delivered` | A settled founding entry delivered to a registrar that holds nothing for the XID. 201, `chain`, tip at sequence 0. The same where the registrar held the founding proposal, which becomes `settled`. |
+| `group-unknown` | Every group route for an XID the registrar holds nothing for. `unknown-group`. An entry after the founding one delivered there. `parent-unknown`, with no `tip`. |
 | `signature-added` | A second owner's signature makes an open proposal approved. |
 | `signature-twice` | The same signature again. 200, nothing added. |
 | `signature-other-by-key` | A different signature by a key that has signed. `key-signed`. |
@@ -1084,9 +1318,13 @@ Registrar:
 | `entry-exit` | A witness-only replacement with an exit receipt. `chain`. |
 | `entry-not-settled` | An approved entry with a receipt by another key. `not-settled`, `receipt-invalid`. |
 | `entry-parent-unknown` | A settled entry whose parent is not in the chain. `parent-unknown`. |
-| `entry-unreadable-established` | An established unreadable entry at the tip. Stored and served. A later proposal is refused, `group-unsupported`. |
+| `entry-unreadable-rival` | An established unreadable entry whose parent is the tip. `rival`, the tip does not move, and every later bundle carries it in `rival`. A verifier with no record gives unsupported at its sequence. |
+| `entry-after-unreadable` | After that, a settled entry that extends the tip is `chain`, and a second settled entry beside an earlier entry of the chain is `rival`. A verifier with no record, given the bundle, stores the conflict and the unsupported sequence, and the lower governs. |
+| `entry-unreadable-successor` | An entry whose parent is the unreadable entry. `parent-unknown`. |
+| `entries-out-of-order` | A registrar at sequence 2 is delivered the entry at 5. `parent-unknown`, with the tip at 2. Delivered 3, 4, 5 in order, each is `chain`. |
 | `chain-grows-only` | After any sequence of requests, every bundle served has every entry that an earlier bundle had in `entries`. |
 | `rival-retired` | A rival that is retired evidence against the tip. Stored, or `retired`. Never a different answer. |
+| `refusal-changes-nothing` | After any refused request, the bundle, the list of proposals, and each proposal are as they were. |
 
 Witness:
 
@@ -1097,10 +1335,17 @@ Witness:
 | `settle-second-entry` | Another approved entry at a settled sequence. `sequence-settled`, with the first entry's hash. No signature is made. |
 | `settle-race` | Two different approved entries at one sequence, asked at once, many times. Exactly one receipt exists each time. |
 | `settle-row-before-receipt` | The witness is stopped after the row is written and before it answers. On restart the same entry is settled with the row's time, and another entry at that sequence is refused. |
+| `settle-resume-by-read` | Stopped the same way. On restart, with no further request to settle, the read route returns the `Settled` at that sequence, and its receipt is a settlement record. |
+| `settle-resume-by-head` | Stopped the same way. On restart a head is over the entry of the row, and the read route returns that entry. |
+| `settle-row-is-one-write` | The witness is stopped at every point of a settlement. On restart either no row exists and the tip is the parent, or the row exists and the tip, the state, and the record's tip are at it. |
+| `settle-then-finding` | A row is written, and before any answer a rival that counts is delivered. The record holds the finding. The read route and a repeated request to settle still return the row's `Settled`. A request to settle the next entry is refused, `group-conflict`. |
 | `settle-open` | An entry that lacks an approval. `not-approved`, `rule-not-met`. |
 | `settle-expired` | An approved entry whose `exp` has passed on the witness's clock. `expired`. |
 | `settle-time-is-clock` | The receipt's time is the witness's clock, whatever the request carries. |
 | `settle-parent-unknown` | An entry whose parent the witness lacks. `parent-unknown`. After the missing entries are delivered, it is settled. |
+| `witness-not-serving` | Settle, for an entry after the founding one, head, a delivered entry, and the read route, for a group the witness does not serve. `unknown-group`, and nothing is stored. |
+| `witness-admission` | The example of §9.2. A witness admitted with the whole log to 5 and the tip at 5, then delivered the second entry at sequence 1 made with the replaced keys. `ignored`, and the witness goes on serving. Admission with a bundle whose chain does not end at the tip given. Not admitted. |
+| `witness-no-partial-chain` | No sequence of requests to the routes leaves a witness serving a group whose founding entry it did not settle and its operator did not admit. |
 | `settle-unreadable` | An entry of a kind the witness does not implement, approved under `policy`. `unreadable`. |
 | `settle-founding` | A founding entry that names the witness's key. Settled. One that names another key. `not-witness`. |
 | `settle-after-replacement` | The chain has replaced the witness. An entry at the new tip. `not-witness`. An entry at an old sequence. `sequence-settled`. |
@@ -1110,7 +1355,13 @@ Witness:
 | `head-no-nonce` | No nonce. The head carries 32 zero bytes. |
 | `head-never-earlier` | No request yields a head over an entry before the tip. |
 | `head-after-replacement` | The chain has replaced the witness. `not-witness`. |
-| `entries-own-receipt-unknown` | A delivered entry with a receipt under the witness's key that the register lacks, extending the tip. The row is written, and another entry there is refused. |
+| `entries-own-receipt-unknown` | A delivered entry with a receipt under the witness's key that the register lacks, extending the tip. The row is written, another entry there is refused, and the witness is in recovery: settle and head answer `witness-recovering` for every group of that key. |
+| `recovery-not-left-by-import` | In recovery, the visible receipt has been imported and an unpublished receipt at the next sequence is unaccounted for. No request makes the witness settle or sign a head. Only the operator's act ends recovery. |
+| `recovery-still-reads` | In recovery, the read route and a repeated request to settle an entry with a row answer as before. |
+| `entries-other-key-receipt` | A delivered exit-settled entry that extends the tip. `chain`, and the witness is not in recovery. |
+| `entries-statuses` | A delivery that writes a row answers 201 `chain`. The same again answers 200 `known`. A rival that changes the record answers 201 `rival`. A rival that counts and changes nothing in the record answers 200 `rival`. Each `tip` is the witness's tip afterwards. |
+| `entries-lower-finding` | Under a stored conflict at 4, a rival that counts at 2 is delivered. The record's conflict is at 2. |
+| `entries-unreadable` | An established unreadable entry whose parent is the tip. `rival`, no row is written, the tip does not move, and settle and head answer `group-unsupported`. |
 | `entries-rival-retired` | A delivered rival that is retired evidence. `ignored`, and the witness goes on serving. |
 | `entry-by-sequence` | The settled entry at a sequence, as the register holds it. A sequence past the tip. `unknown-sequence`. |
 | `custody-subset` | `held` is a subset of the keys asked about. |
@@ -1121,11 +1372,13 @@ Client:
 |---|---|
 | `client-verifies` | A registrar that reports a tip its bundle does not support. The client acts on the verifier's verdict. |
 | `client-nonce-head` | The client replaces the bundle's head with the witness's answer to its nonce and verifies with the nonce. |
-| `client-head-past-chain` | The witness's head is past the registrar's tip. The client fetches the entry from the witness and delivers it. |
+| `client-head-past-chain` | The witness's head is three entries past the registrar's tip. The client reads each missing entry from the witness and delivers them in ascending order, then verifies with a new head and a new nonce. |
 | `client-signs-own-digest` | A registrar serves a proposal whose `op` is not what its `entry` names. The client does not sign. |
 | `client-tip-rollback` | A registrar serves a chain without the client's tip. The client keeps its record and delivers its entries. |
 | `independence-under-report` | The operator reports no key, and the person holds none outside. `not-shown`. |
 | `independence-own-key` | A sole owner with a managed key and a self-held key, `policy` `1 of owner`. `independent`, whatever the operator reports about the managed key. |
+| `independence-on-word` | Two owners, `policy` `2 of owner`. The person holds a key outside on its own seat and has the other owner's word for a key on the other seat. `on-word`, and tooling does not show a pass. The other owner's word was mistaken and the operator reports that key. `dependent` if the seat has no other key, and the person is told of the contradiction. |
+| `independence-held-is-kept` | The operator reports key K as held, and in a later answer omits it. K is still counted as held, and the result does not move toward `independent`. |
 | `independence-dependent` | Two owners, `policy` `2 of owner`, and the operator reports every key of one. `dependent`. |
 | `independence-held-wins` | A key the person lists as outside and the operator reports as held. It is not counted as outside. |
 | `independence-exit` | `independent` with no `exit`, and with an exit key the operator holds. The exit line says so, and tooling does not say the group can leave. |

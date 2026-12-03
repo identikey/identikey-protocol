@@ -2,13 +2,14 @@
 
 - [ ] Advise by `astra-arch-review`, the reader of record, on the contract: `proposal.md`, `design.md`, the delta, and the draft standard `draft/identikey-group-service-v1.md`. Accept is required before the standard is written into `docs/standards/`.
 - [x] First advise at `d8b2dcf` by `astra-arch-review`: send-back, seven required changes (`reviews/2026-12-02-advise-astra.md`). Deferring filled vector files was accepted (ruling g).
-- [ ] T1 (advise 2026-12-02, availability / trust boundary): protect a witness that is new to a group from a historical rival delivered while it holds only a prefix. Draft sections 6.3, 6.6, 9.
-- [ ] T2 (advise 2026-12-02, protocol-semantic mismatch): an unreadable entry is never a settled entry or a tip; keep accepting evidence against readable ancestors after one. Draft sections 3, 5.2, 6.2, 6.6.
-- [ ] T3 (advise 2026-12-02, durability): the reservation lifecycle. What a row is before its receipt exists, the atomic boundary, and what `settle`, `head`, `entries`, and the read route do around it. Draft sections 6.2 to 6.7, 7.
-- [ ] T4 (advise 2026-12-02, recovery): a receipt under the witness's own key that its register lacks puts the witness into recovery. Draft sections 6.6, 6.9.
-- [ ] T5 (advise 2026-12-02, interoperability): the merge example cannot work, because every submitted entry needs the proposer's signature. Draft sections 5.5, 5.7, 8.1, 11.
-- [ ] T6 (advise 2026-12-02, completeness): founding delivery on an empty chain, statuses of a delivery to a witness, and catch-up of a registrar several entries behind. Draft sections 5.8, 6.6, 8.2.
-- [ ] T7 (advise 2026-12-02, safety claim): `independent` only on the tester's own keys; another member's word is a separate result; knowledge that the operator holds a key is kept. Draft sections 10.3, 10.4, design F14.
+- [x] T1 (advise 2026-12-02, availability / trust boundary): protect a witness that is new to a group from a historical rival delivered while it holds only a prefix. Draft sections 6.3, 6.6, 9.
+- [x] T2 (advise 2026-12-02, protocol-semantic mismatch): an unreadable entry is never a settled entry or a tip; keep accepting evidence against readable ancestors after one. Draft sections 3, 5.2, 6.2, 6.6.
+- [x] T3 (advise 2026-12-02, durability): the reservation lifecycle. What a row is before its receipt exists, the atomic boundary, and what `settle`, `head`, `entries`, and the read route do around it. Draft sections 6.2 to 6.7, 7.
+- [x] T4 (advise 2026-12-02, recovery): a receipt under the witness's own key that its register lacks puts the witness into recovery. Draft sections 6.6, 6.9.
+- [x] T5 (advise 2026-12-02, interoperability): the merge example cannot work, because every submitted entry needs the proposer's signature. Draft sections 5.5, 5.7, 8.1, 11.
+- [x] T6 (advise 2026-12-02, completeness): founding delivery on an empty chain, statuses of a delivery to a witness, and catch-up of a registrar several entries behind. Draft sections 5.8, 6.6, 8.2.
+- [x] T7 (advise 2026-12-02, safety claim): `independent` only on the tester's own keys; another member's word is a separate result; knowledge that the operator holds a key is kept. Draft sections 10.3, 10.4, design F14.
+- Each of T1 to T7 is written into the draft; `design.md`, "After the first advise", says where. Whether they are resolved is the reader's to say.
 - [ ] Fresh advise after preparation
 - [ ] Write `docs/standards/identikey-group-service-v1.md` from the accepted draft, and remove the draft copy from this change.
 - [ ] Add the standard's row to `docs/standards/README.md`.
