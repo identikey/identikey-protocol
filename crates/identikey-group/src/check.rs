@@ -110,6 +110,43 @@ pub fn check_entry(
         .map_err(|reason| Rejected { seq, reason })
 }
 
+/// Whether a decoded entry is unreadable by §15, and why. This answers the
+/// §15 question and nothing else.
+///
+/// `Some` when the entry's `kind` is one this verifier does not implement
+/// ([`Unreadable::Kind`]), or when it is a `group.policy` entry or the
+/// founding entry and the body's `policy.mech` or `policy.visibility` is
+/// present and not the v1 value ([`Unreadable::Mechanism`],
+/// [`Unreadable::Visibility`]). For a policy body it makes exactly the three
+/// lookups of §15, in order: `policy` in the body, then `mech` and
+/// `visibility` in it, each by its text key, and looks at nothing else.
+///
+/// `None` means only that the entry is not unreadable. It does not mean the
+/// entry is readable or valid: a body that §15 calls malformed (no `policy`,
+/// `policy` not a map, `mech` or `visibility` absent) is `None` here and is
+/// rejected by the full check. A caller still runs [`check_entry`] or
+/// [`check_founding`] afterwards, and those decide every other fault, the
+/// §15 checks 1 to 4 of an unreadable entry included.
+///
+/// This is the classification [`check_entry`] makes before step 2, so a
+/// service can decide "unreadable" first, whatever else is wrong with the
+/// entry. For a founding entry the answer is the same lookups, but the group
+/// standard rejects a founding entry that is unreadable (§15), and
+/// [`check_founding`] reports it as [`Reason::MechanismUnknown`].
+pub fn why_unreadable(entry: &Entry) -> Option<Unreadable> {
+    let kind = match entry.known_kind() {
+        None => return Some(Unreadable::Kind),
+        Some(kind) => kind,
+    };
+    if kind != Kind::Policy && kind != Kind::Found {
+        return None;
+    }
+    // Step 1 already required canonical dCBOR; a body that is not is left to
+    // the full check, which reports it.
+    let body = body_of(entry).ok()?;
+    policy_unreadable(&body)
+}
+
 /// One entry as presented: its signed bytes and one key per signature, in
 /// wire order.
 #[derive(Clone, Copy, Debug)]

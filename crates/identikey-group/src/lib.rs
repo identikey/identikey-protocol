@@ -71,7 +71,8 @@ pub use body::{
 };
 pub use bundle::{Bundle, Settled};
 pub use check::{
-    check_entry, check_founding, replay, Applied, Checked, Presented, Replay, UnreadableEntry,
+    check_entry, check_founding, replay, why_unreadable, Applied, Checked, Presented, Replay,
+    UnreadableEntry,
 };
 pub use entry::{Entry, Kind};
 pub use grant::{Grant, GrantCheck, Refusal};
