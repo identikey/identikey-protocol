@@ -29,6 +29,12 @@ fips204 = "0.4"
 # Fingerprints + identifiers
 blake3 = "1"
 bs58 = { workspace = true }
+sha2 = "0.10"
+# XID document projection only. BSD-2-Clause-Patent, same family as this crate.
+bc-xid = "0.23"
+bc-envelope = "0.43"
+bc-components = "0.31"
+dcbor = "0.25"
 # RNG for keygen + nonces
 rand_core = { workspace = true }
 # Hygiene + errors
@@ -59,6 +65,7 @@ sha2 = { version = "0.10", optional = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+serde_json = { workspace = true }
 
 [[example]]
 name = "enclave_demo"

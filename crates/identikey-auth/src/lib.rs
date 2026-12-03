@@ -48,6 +48,7 @@ pub mod error;
 pub mod key;
 pub mod nonce;
 pub mod signer;
+pub mod native_state;
 pub mod state;
 pub mod verify;
 
