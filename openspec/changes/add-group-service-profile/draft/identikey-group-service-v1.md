@@ -267,7 +267,7 @@ A registrar does these things.
    tip is on another chain is refused by its own verifier
    (`tip-rollback`), and section 8.6 here says what it does.
 6. **An entry it cannot read is a rival and never the tip.** An
-   established unreadable entry is stored as a rival and served, also
+   checked unreadable entry is stored as a rival and served, also
    when its parent is the tip. The tip does not move to it. The
    registrar goes on checking, storing, and serving everything it can
    read: a proposal at the tip, a settled entry that extends the
