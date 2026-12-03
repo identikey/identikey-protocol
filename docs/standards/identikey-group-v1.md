@@ -12,8 +12,8 @@ generates the vectors. Entries ride
 construction in §4 is checked by `crates/identikey-log/tests/cosign.rs`.
 **Does not specify:** shared keys, secret release, a group signing key,
 a registry, or private logs.
-**Not yet relied on by identikey-core:** four requirements of the core
-governance contract need amending first (§16).
+**Core contract:** identikey-core amended its governance contract for
+this standard on 2026-12-02 (§16). No core code relies on it yet.
 
 A group is an XID whose controller is a policy instead of a person.
 This document specifies that object: its identifier, its log, how an
@@ -2154,32 +2154,36 @@ ordered consume record for that install.
 `identikey-core/openspec/specs/keyspace-governance/spec.md`). The
 contract says approval, settlement, and freshness are separate facts,
 unknown mechanisms fail closed, and there is no fallback to a single
-admin. This standard keeps all three. "Core amendment" below means the
-core text must change before core relies on this standard.
+admin. This standard keeps all three. "Amended in core" below marks a
+requirement whose core text was changed to match this standard, in the
+core change `align-governance-with-group-v1`, folded on 2026-12-02 with
+an amendment to ADR-013. That change amended five requirements and
+added one, "The governed actor may be a group", which says how each
+core requirement reads when the governed actor is a group.
 
 | Core requirement | Here |
 |---|---|
 | Explicit selectable governance | Implemented. The policy names four mechanism slots, unknown values fail closed, and the founding entry is the signed bootstrap. |
 | Exact transition authorization | Implemented. A signature covers the kind, the group XID, the sequence, the parent, the action, and the resulting state digest. Distinct principals are counted under the prior policy. |
-| Full governance handoff | Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: an entry beside the chain, below its end, that needs a signature of theirs made afterwards is ignored, unless the chain has since given the key back to the same member, with the role where the signature is an approval (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
+| Full governance handoff | Amended in core. Implemented for roster and policy, for the entries after the handoff. No group key exists, so no key has to be destroyed. The outgoing member keys are retired for each verifier when it verifies the handoff: an entry beside the chain, below its end, that needs a signature of theirs made afterwards is ignored, unless the chain has since given the key back to the same member, with the role where the signature is an approval (§9.2). A roster handoff does not replace the exit key. A handoff that is to end the outgoing holders' exit path names another exit key in a `group.policy` entry. A verifier on first contact, or one that has not verified the handoff, is still exposed to them. Alone they settle nothing. With the witness key or the exit key of that time they can freeze that verifier or show it another chain, and with the witness key they can stop it. |
 | Optional predeclared recovery | Restricted. The only predeclared path is the exit key, and it replaces the witness and nothing else. Lost authority leaves governance unavailable, as the requirement allows. |
 | Conflict and settlement semantics | Implemented by `witness-v1`. |
-| Stable collective XID | Core amendment. The XID comes from the founding entry, and v1 binds no keyspace. |
+| Stable collective XID | Amended in core. The XID comes from the founding entry, and v1 binds no keyspace. |
 | Governed collective action and identity control | Restricted to delegation. No group signing or authentication. Disclosure the requirement asks for: no party holds a whole secret, and ordering relies on one operator at a time. A replaced operator's key is still trusted by a verifier that has not verified its replacement, and by no other (§9.2). |
 | Registry authority is independent of discovery | No Registry. The statement it requires: the ordering authority of `witness-v1` at a sequence is a single operator, the witness named before that sequence. A verifier that has verified the replacement of that key no longer takes its word beside the chain (§9.2). |
 | Version cut rejects legacy administering | Deferred. No keyspace v1 log is migrated here. |
-| Collective control evidence | Core amendment. There is no identity document, binding proof, or keyspace checkpoint. The evidence is the XID, the log, and a head. |
-| Handoff phases are independently abortable | Restricted. v1 has no secret and no control key to put into effect, so the four phases are: prepare is the unsigned entry, authorize is its signatures, effect is empty, and activate is settlement. An entry is abandoned before activation by letting it expire. Core amendment to admit this restricted profile. |
+| Collective control evidence | Amended in core. There is no identity document, binding proof, or keyspace checkpoint. The evidence is the XID, the log, and a head. |
+| Handoff phases are independently abortable | Restricted. v1 has no secret and no control key to put into effect, so the four phases are: prepare is the unsigned entry, authorize is its signatures, effect is empty, and activate is settlement. An entry is abandoned before activation by letting it expire. Amended in core to admit this restricted profile. |
 | Finality gates secret release | Settlement half implemented. Release is `none`. |
 | Adapter evidence is one transition | Implemented. Four verdicts, stated maxima, and every receipt and head commits to one entry hash. |
-| Freshness witness for new authority | Restricted. v1 offers no group signing, authentication, identity control, or secret release. A grant's holder acts in its own name under the staleness bound the grant declares. A durable installation needs an action-bound, ordered consume, which this standard does not define. Core amendment to say that delegated use under a declared bound is outside "new authority". |
+| Freshness witness for new authority | Restricted. v1 offers no group signing, authentication, identity control, or secret release. A grant's holder acts in its own name under the staleness bound the grant declares. A durable installation needs an action-bound, ordered consume, which this standard does not define. Amended in core to say that delegated use under a declared bound is outside "new authority". |
 | Pre-activation effects are not current | Nothing is staged in v1. A pending entry has no effect on the state. A verdict of pending makes no grant live (§11). |
 | Migration finality is the outgoing descriptor | A witness replacement is settled by the outgoing witness. The exit path is the exceptional recovery the predecessor policy already authorized. No incoming-readiness evidence is asked of the new witness, which is a restriction: a group can name a witness that never answers. It then leaves by the exit key, if one is configured and usable and no competing entry is outstanding. The outgoing witness key is retired for a verifier once it has verified the replacement (§9.2). |
 
-Nothing downstream should rely on this standard for collective control
-of an identity document until the four core amendments land: "Stable
-collective XID", "Collective control evidence", "Handoff phases are
-independently abortable", and "Freshness witness for new authority".
+The core amendments this table once waited on have landed. Group v1
+still gives no collective control of an identity document: it has no
+identity document, no binding proof, and no group signing key, and the
+core contract now says so.
 
 ### 16.1 Why the XID is not a key
 
