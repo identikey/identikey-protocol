@@ -550,15 +550,35 @@ fn b32(v: &Value) -> std::result::Result<[u8; 32], Reject> {
     b.try_into().map_err(|_| Reject("malformed"))
 }
 
+/// Ed25519 public keys are 32 bytes. Dalek 2.2 `from_bytes` is ZIP-215 and
+/// keeps the supplied bytes, so a non-canonical y (`y >= 2^255 - 19`) still
+/// decodes. `to_bytes` returns those same bytes and cannot detect that.
+/// The 255-bit y (high bit is the x sign) must be strictly below the field
+/// prime, and the point must not be small-order.
+fn ed25519_y_canonical(pk: &[u8; 32]) -> bool {
+    if pk[31] & 0x7f != 0x7f {
+        return true;
+    }
+    if pk[1..31].iter().any(|b| *b != 0xff) {
+        return true;
+    }
+    pk[0] < 0xed
+}
+
 fn ed_ok(pk: &[u8]) -> bool {
     let Ok(a) = <[u8; 32]>::try_from(pk) else {
         return false;
     };
-    ed25519_dalek::VerifyingKey::from_bytes(&a).is_ok_and(|vk| !vk.is_weak())
+    ed25519_y_canonical(&a)
+        && ed25519_dalek::VerifyingKey::from_bytes(&a).is_ok_and(|vk| !vk.is_weak())
 }
 
+/// Operational P-256 is a 33-byte compressed SEC1 point (`02`/`03` || X).
+/// `from_sec1_bytes` also accepts the 65-byte uncompressed form.
 fn p256_ok(pk: &[u8]) -> bool {
-    p256::ecdsa::VerifyingKey::from_sec1_bytes(pk).is_ok()
+    pk.len() == 33
+        && matches!(pk[0], 0x02 | 0x03)
+        && p256::ecdsa::VerifyingKey::from_sec1_bytes(pk).is_ok()
 }
 
 fn parse_record(unsigned: &[u8]) -> std::result::Result<Rec, Reject> {
@@ -1068,6 +1088,96 @@ mod tests {
             sig: sign(&s1, &dmsg),
         }];
         assert_eq!(state.observe(&drop, &dsig, true), "accepted");
+    }
+
+    fn with_operational(secret: &[u8; 32], alg: &str, key: Vec<u8>) -> (Vec<u8>, Vec<RawSig>) {
+        let pk = ed25519_dalek::SigningKey::from_bytes(secret)
+            .verifying_key()
+            .to_bytes();
+        let xid = xid_for_ed25519(&pk);
+        let rec = Value::Map(vec![
+            ("v".into(), Value::Uint(2)),
+            ("seq".into(), Value::Uint(1)),
+            ("xid".into(), Value::Bytes(xid.to_vec())),
+            (
+                "control".into(),
+                Value::Map(vec![(
+                    "classical".into(),
+                    Value::Map(vec![
+                        ("alg".into(), Value::Text("ed25519".into())),
+                        ("key".into(), Value::Bytes(pk.to_vec())),
+                    ]),
+                )]),
+            ),
+            (
+                "operational".into(),
+                Value::Array(vec![Value::Map(vec![
+                    ("alg".into(), Value::Text(alg.into())),
+                    ("key".into(), Value::Bytes(key)),
+                    (
+                        "privileges".into(),
+                        Value::Array(vec![Value::Text("auth".into())]),
+                    ),
+                ])]),
+            ),
+        ]);
+        let unsigned = rec.to_bytes();
+        let msg = payload(&unsigned, NATIVE_DOMAIN);
+        (
+            unsigned,
+            vec![RawSig {
+                alg: "ed25519".into(),
+                sig: sign(secret, &msg),
+            }],
+        )
+    }
+
+    #[test]
+    fn p256_must_be_compressed_and_ed25519_y_must_be_canonical() {
+        let secret = [9u8; 32];
+        let sk = p256::ecdsa::SigningKey::from_bytes((&[7u8; 32]).into()).unwrap();
+        let vk = sk.verifying_key();
+        let compressed = vk.to_encoded_point(true).as_bytes().to_vec();
+        let uncompressed = vk.to_encoded_point(false).as_bytes().to_vec();
+        assert_eq!(compressed.len(), 33);
+        assert_eq!(uncompressed.len(), 65);
+
+        let (ok_bytes, ok_sigs) = with_operational(&secret, "p256", compressed);
+        let mut state = NativeState::new();
+        assert_eq!(state.observe(&ok_bytes, &ok_sigs, true), "accepted");
+
+        let (bad_p, _) = with_operational(&secret, "p256", uncompressed);
+        assert!(matches!(parse_record(&bad_p), Err(Reject("malformed"))));
+
+        // y = p + 3, which reduces to 3. Dalek accepts it; the canonical check must not.
+        let noncanonical =
+            hex_to("f0ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        let decoded =
+            ed25519_dalek::VerifyingKey::from_bytes(noncanonical.as_slice().try_into().unwrap())
+                .unwrap();
+        assert!(!decoded.is_weak());
+        let (bad_ed, _) = with_operational(&secret, "ed25519", noncanonical.clone());
+        assert!(matches!(parse_record(&bad_ed), Err(Reject("malformed"))));
+
+        let mut control = match Value::from_bytes(&ok_bytes).unwrap() {
+            Value::Map(m) => m,
+            _ => panic!(),
+        };
+        for (k, v) in &mut control {
+            if k == "control" {
+                *v = Value::Map(vec![(
+                    "classical".into(),
+                    Value::Map(vec![
+                        ("alg".into(), Value::Text("ed25519".into())),
+                        ("key".into(), Value::Bytes(noncanonical.clone())),
+                    ]),
+                )]);
+            }
+        }
+        assert!(matches!(
+            parse_record(&Value::Map(control).to_bytes()),
+            Err(Reject("malformed"))
+        ));
     }
 
     #[test]

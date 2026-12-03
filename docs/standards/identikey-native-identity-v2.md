@@ -48,10 +48,15 @@ Ed25519 inception key. That is the `bc-components` 0.31.1 tagged form
 - Two valid records at one sequence are a conflict at any depth, in
   either order. The verifier keeps the chain and the rival bytes and
   reports no authority.
-- An Ed25519 or P-256 key is checked as a real point, including
-  rejection of a small-order Ed25519 key. An ML-DSA-87 signature is
-  checked with `fips204` 0.4. A signature is never accepted because a
-  table contains the same bytes.
+- An Ed25519 key, control or operational, must be a canonical point:
+  the 255-bit y is below `2^255 - 19`, Dalek accepts the point, and
+  the point is not small-order. `verify_strict` on the record does not
+  replace that check for an operational key, which carries no
+  possession signature. A P-256 operational key is a 33-byte
+  compressed SEC1 point (`02` or `03` followed by X). The 65-byte
+  uncompressed form is `malformed`. An ML-DSA-87 signature is checked
+  with `fips204` 0.4. A signature is never accepted because a table
+  contains the same bytes.
 - A pin is immutable, and a pinned run admits the whole run or nothing.
 - After classical signatures are treated as unsound, a record that only
   classical keys authorize is neither accepted nor kept as evidence,
