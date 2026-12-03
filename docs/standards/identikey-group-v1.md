@@ -2141,6 +2141,12 @@ membership. Group v1 does not wrap, release, or rotate a secret.
 
 **Capability v1.** Unchanged. A grant is not a capability token.
 
+**Group service v1.** [`identikey-group-service-v1.md`](identikey-group-service-v1.md)
+says how a client talks to a registrar and a witness. It changes no
+rule of this standard. The client in this workspace is
+`crates/identikey-group-client` and `ikey group`. identikey-core hosts
+the registrar and the witness.
+
 **Forgejo CI owner proof v1.** That profile signs its own transcript
 and takes a trusted prior checkpoint as input. Under this standard the
 same decision is a grant with `scope.kind` `forgejo-ci-owner`, the
@@ -2508,7 +2514,9 @@ an approved entry is not a settlement record.
 - Private logs and group-scoped member identifiers
 - Groups as members of groups
 - An ordered consume record, and with it the Forgejo reissue
-- A registrar, HTTP routes, a CLI, and an approval ceremony
+- A registrar, HTTP routes, a CLI, and an approval ceremony. The
+  registrar and witness profile is
+  [`identikey-group-service-v1.md`](identikey-group-service-v1.md).
 - A group XID document. Whether an XID document can be projected for an
   XID with no inception key is not yet verified.
 - Any key or signature algorithm other than Ed25519, including P-256

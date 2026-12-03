@@ -11,7 +11,13 @@ implementer should know before starting. Tracks `ikp-1zx`.
   amended 2026-11-28. `crates/identikey-group` is its reference
   verifier, with vectors in `docs/standards/vectors/group-v1/` and an
   independent checker in `docs/standards/vectors/check_group_v1.py`.
-  Nothing in identikey-core uses it yet.
+  `docs/standards/identikey-group-service-v1.md` is the profile for
+  talking to a registrar and a witness. `crates/identikey-group-client`
+  and `ikey group` are that client. identikey-core's
+  `crates/identikey-groups` is the registrar and the witness, and
+  `/group-approval` is the managed approval ceremony. The three core
+  flags are unset on the production guest, and no production witness
+  key exists.
 - The change that produced it is archived at
   `openspec/changes/archive/2026-11-27-add-governed-groups/`. Its
   `design.md` has the reasoning, `steer.md` has every user decision,
@@ -194,18 +200,24 @@ under future work on 2026-11-29. Not designed. The shape discussed:
 `ikp-o70` (the generic verifier's panic on a non-point actor key) is
 fixed, so it is no longer on this list.
 
-1. The verifier crate with filled vectors. Built 2026-11-28 in change
-   `add-group-verifier`, which waits on the user's word on three of its
-   amendments before it folds.
-2. Amend identikey-core's governance contract. Drafted 2026-11-28 as
-   `align-governance-with-group-v1` in identikey-core: five modified
-   requirements, one added, and the ADR-013 text. It waits on a third
-   review and the user's read.
+1. The verifier crate with filled vectors. Built 2026-11-28 in
+   `add-group-verifier`, archived at
+   `openspec/changes/archive/2026-11-30-add-group-verifier/`.
+2. Amend identikey-core's governance contract. Landed as
+   `align-governance-with-group-v1`, folded 2026-12-02: five modified
+   requirements, one added, and the ADR-013 amendment.
 3. Reissue `forgejo-ci-owner-v1` as a grant scope, with the ordered
-   consume record. Mjolnir's owner binding waits on this.
-4. identikey-core: registrar, witness, the `ikey group` commands, and
-   the approval ceremony. Step 2 above lands here, and the first group
-   is founded.
+   consume record. Still open. Mjolnir's owner binding waits on this.
+4. identikey-core registrar and witness, the `ikey group` commands, and
+   the managed approval ceremony. Landed 2026-12-02. Registrar and
+   witness are `crates/identikey-groups`, behind
+   `IDENTIKEY_GROUP_REGISTRAR` and `IDENTIKEY_GROUP_WITNESS`. `ikey
+   group` and `crates/identikey-group-client` are in this repo.
+   Managed approval is `/group-approval` behind
+   `IDENTIKEY_GROUP_APPROVAL` (ADR-015 in identikey-core). None of
+   those flags are set on the production guest, and no production
+   witness key exists. `scripts/group-journey.sh` in identikey-core
+   runs the path on two throwaway servers.
 5. Step 3 above, as a protocol change.
 
 Not yet placed: the anchor. After key retirement it is what protects a

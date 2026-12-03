@@ -8,8 +8,11 @@
 is written "section 6.4 here".
 **Does not specify:** any rule a verifier applies, an approval
 ceremony, how a caller is authenticated, the anchor, or quorum exit.
-**Implemented by:** nothing yet. identikey-core is to host a registrar
-and a witness, and `ikey group` is to be the client.
+**Implemented by:** [`identikey-group-client`](../../crates/identikey-group-client)
+and the `ikey group` commands. identikey-core hosts the registrar and
+the witness in `crates/identikey-groups` when `IDENTIKEY_GROUP_REGISTRAR`
+and `IDENTIKEY_GROUP_WITNESS` are exactly `1`. Those flags are not set
+on the production guest, and no production witness key exists.
 
 This document says how a client talks to the two services a group
 needs over HTTP: the registrar, which stores and serves a group's log
