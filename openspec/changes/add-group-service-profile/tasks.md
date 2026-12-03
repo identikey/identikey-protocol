@@ -24,3 +24,6 @@ Out of scope, not owed here:
 
 - Everything under "Out of scope" in `proposal.md`.
 - Folding and archiving this change. The orchestrator does that.
+
+- [x] Record of the third advise: `reviews/2026-12-02-advise-astra-3.md`, send-back at `b2dbbec` by `astra-arch-review`. U1 to U3 resolved; one required change.
+- [ ] V1 (third advise, change 1): sections 2.1, 6.4 G1/G2, 6.7 step 1 and admission. Take the receipt out of a delivered body and inspect it before the closed-map and shape rejection; keep `malformed` and import nothing; correct the design table's 6.7 step-1 cell; add a case (unexplained own-key receipt plus an extra outer field). Not amended yet: the orchestrator decides whether a fourth round goes ahead.
