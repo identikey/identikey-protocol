@@ -137,8 +137,11 @@ and "deliver in order" is simple.
 The witness's rules come from treating it as a verifier of its groups
 that also signs.
 
-- It keeps the stored record of §14. Its tip is the last entry it
-  knows is settled.
+- It keeps the stored record of §14, and beside it a register. The
+  register's chain ends at the witness's tip, the last entry it knows
+  is settled. The record's tip is the same entry while the record
+  holds no finding. Under a finding the record's tip stays where it
+  was (§14.1) and the register may still grow by imported rows.
 - Its **register** has one row for a sequence. The row is written
   durably before the receipt is signed. Uniqueness of the row is what
   decides a race.
@@ -154,17 +157,27 @@ that also signs.
 - The row stores the entry. A witness that settled an entry nobody
   else kept can give it back. Without that a sequence could be settled
   with no entry to show, and the group would be stuck.
-- A row exists for a sequence that another admissible key settled. So
-  once a witness has been shown an exit-settled entry, it signs
-  nothing else there. This is the profile's answer to the group
+- The draft uses two terms exactly. A **new settlement decision** is
+  a row written with the witness's own key by a request to settle. An
+  **imported row** is written by a delivery or at admission, for an
+  entry another key settled or that an unexplained receipt under the
+  witness's own key shows was settled. It decides nothing and signs
+  nothing.
+- An imported row exists for a sequence that another admissible key
+  settled. So once a witness has been shown an exit-settled entry, it
+  signs nothing else there. This is the profile's answer to the group
   standard's advice that a witness replaced through the exit path "may
   not know of it. Tell it, where you can" (§9.2).
-- A receipt under its own key that the register lacks is taken as its
-  own row, and it puts the witness into recovery for that key: no new
-  receipt and no head until the operator has established that the
-  register is complete and the key signs nowhere else. Importing the
-  one receipt that showed the gap does not show there is no other
-  (first advise, T4).
+- A receipt under its own key that the register does not explain
+  puts that key into recovery, in every group: no new settlement
+  decision and no head with it until the operator has established
+  that the register is complete and the key signs nowhere else. Where
+  the entry extends the tip it is written as an imported row that
+  records the key; a row the register already has at that sequence is
+  not changed. Importing the one receipt that showed the gap does not
+  show there is no other (first advise, T4). The witness inspects a
+  receipt only in a well-formed container (third advise, V1, campaign
+  DECISION 4).
 - An unreadable entry is never a row and never the tip, at a witness
   or at a registrar. §9.2 says an unreadable entry is never one of the
   chain's settled entries, and no state can be computed after it. Both
@@ -176,7 +189,9 @@ that also signs.
 ### F9. A witness under a finding signs nothing
 
 A witness whose record holds a conflict or an unsupported sequence for
-a group writes no new row with its own key and signs no head for it.
+a group makes no new settlement decision and signs no head for it.
+It still takes deliveries: an imported row is written, the record's
+tip stays as §14.1 says, and a finding at a lower sequence is merged.
 Under a finding nothing new is authorized (§9.3, §15). A fresh head
 from the witness would let a relying party that has not seen the rival
 treat a grant as live.
@@ -414,7 +429,7 @@ Filled by walking the draft's steps as written. Columns:
 
 | Return point | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
-| 1 `malformed` (the body is not a `Settled`) | not a gate here: a delivery decides nothing | not a gate, same reason | same | not reached: there is no receipt to find. The one return before inspection, stated in the draft | no write |
+| 1 `malformed` (the request is not a well-formed container: the path does not decode, or the body is not one dCBOR item that is a `Settled` by the closed shape of §13) | not a gate here: a delivery decides nothing | not a gate, same reason | same | not inspected, by the boundary of rule 11 (campaign DECISION 4). The body may hold bytes that would verify as a receipt; the witness reads no receipt out of it and starts no recovery. With G0 this is the only return before inspection | no write |
 | 3 `entry-rejected` (the entry does not decode) | not a gate | not a gate | same | applied at 2 when entry bytes can be read from `op`; otherwise there is no entry hash, a stated limit of rule 11 | recovery start only |
 | 4 `unknown-group` | not a gate | not a gate | same | applied at 2: sequence 0 for a founding entry, or the body's `seq` | recovery start only; nothing for the group |
 | 5 `parent-unknown` | not a gate | not a gate | same until parents are delivered | applied at 2, at the body's `seq`. An unreadable entry with no parent in the chain has no sequence to test, a stated limit | recovery start only |
@@ -437,6 +452,7 @@ Filled by walking the draft's steps as written. Columns:
 | Outcome | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
 | refused: the witness already serves the group | n/a | n/a | n/a: not a route | none: the bundle is not read. What the witness lacks comes by delivery, which inspects | no write |
+| not admitted: the bundle is not a well-formed container (over the cap, `bundle-encoding`, `bundle-shape`) | n/a | n/a | n/a | not inspected, by the boundary of rule 11 (campaign DECISION 4): no receipt is read out of it and no recovery starts | no write |
 | not admitted (verdict not accept, or the chain does not end at the tip given) | n/a | a finding in the bundle is a verdict other than accept: not admitted | n/a | applied to every receipt of the bundle before the verdict is acted on; recovery stands though nothing is admitted | recovery start only |
 | admitted | not a gate: imported rows | none, or it is not admitted | n/a | every receipt of the bundle, chain and rivals; any under the witness's keys is unexplained and starts recovery | all rows at once; serialized with the group's routes (6.1) |
 
@@ -525,3 +541,59 @@ changed:
 
 Left as stated limits: a witness that has lost rows and does not know
 it; and that inspection is detection from what a witness is shown.
+
+## After the third advise
+
+`reviews/2026-12-02-advise-astra-3.md`, send-back at `b2dbbec`, one
+required change (V1). U1 to U3 were found resolved. V1: draft 6.7
+step 1 refused a body that is not a complete `Settled` before
+inspection, while 6.4 said G1 comes before G2 "only so far as a
+receipt has to be found", and the table said such a body has no
+receipt to find. That is false for a `Settled` with one extra outer
+key.
+
+The reader offered two ways to satisfy it: extract the receipt first
+and reject the shape afterwards, or state a precise narrower boundary
+consistently. The orchestrator decided the requirement (campaign
+DECISION 4, recorded in `steer.md`): the narrower boundary.
+
+**The boundary.** A witness inspects a receipt exactly when the
+container that carries it is well-formed: a delivered body that is a
+`Settled` by the closed shape of §13, or an admission bundle that
+passes step 1 of §14 (`bundle-too-large`, `bundle-encoding`,
+`bundle-shape`). Anything else is refused and is evidence of nothing.
+Inside a well-formed `Settled`, an `op` that fails step 1 of §14 is
+still inspected when its entry bytes can be read. The reasons are in
+`steer.md` and in rule 11 of the draft.
+
+**What changed in the draft.** Rule 11 states the boundary once and
+lists a malformed container among what a witness does not test. The
+paragraph after the gate table says G1 has two parts on a route that
+carries a receipt, the container before G2 and the entry after it.
+6.7 step 1 is the container test and says it is not inspected. The
+closing paragraph of 6.7 names the two returns before inspection.
+6.3 applies the boundary to the bundle. Section 9 names both
+uninspected requests. Four conformance cases were added:
+`own-receipt-malformed-container`, `own-receipt-well-formed`,
+`own-receipt-forged-well-formed`, `admission-malformed-bundle`. 6.5
+step 1 now also names `malformed` for a body that is not a `Proposal`.
+F8 and F9 above were brought into line with the draft's terms (the
+reader's non-blocking note).
+
+### Every return that comes before inspection
+
+Walked on every route and at admission. A route with no receipt in
+its request has nothing to inspect and is not listed: 6.5 (a
+`Proposal`), 6.6, 6.8, 10.2, and `GET W/service`.
+
+| Where | Return before inspection | Why it is not inspected |
+|---|---|---|
+| 6.7, before step 1 | `unauthorized`, `limit` (G0) | the operator's rule turned the request away unread |
+| 6.7 step 1 | `malformed` | not a well-formed container: the path does not decode, the body is over the size limit, is not one item of deterministic CBOR, or is not a `Settled` by the closed shape |
+| 6.7 steps 3 to 9 | none | every return from step 3 on comes after step 2 |
+| 6.3 admission | refused: the group is already served | the bundle is not read; the operator's act is refused as a whole, like G0 |
+| 6.3 admission | not admitted: the bundle fails step 1 of §14 | not a well-formed container |
+| 6.3 admission | every other outcome, admitted or not | none comes before inspection: every receipt of a well-formed bundle is inspected before the verdict is acted on |
+
+Each return is the unread refusal or a container that is not
+well-formed. There is no third kind.

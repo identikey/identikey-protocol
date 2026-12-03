@@ -629,9 +629,14 @@ A witness comes to serve a group in one of two ways.
   that tip and nothing else (§9.2). The verdict is accept, and the
   last entry of the bundle's chain is the admitted tip, or the group
   is not admitted. On admission the witness writes a row for every
-  entry of that chain, all at once. Every receipt in the bundle, of
-  the chain and of its rivals, is inspected first, as rule 11 of
-  section 6.4 here says. The witness has no register for the group, so
+  entry of that chain, all at once. A bundle that is not a well-formed
+  container (rule 11 of section 6.4 here: over the cap, or failing
+  `bundle-encoding` or `bundle-shape`) is not admitted, no receipt is
+  read out of it, and it starts no recovery. In a well-formed bundle,
+  every receipt, of the chain and of its rivals, is inspected first,
+  before the verdict is acted on, as rule 11 says, including the
+  receipts of entries the verifier's walk did not reach. The witness
+  has no register for the group, so
   every receipt in it that verifies under one of the witness's keys is
   unexplained, and puts that key into recovery in the same write. Admission is not the
   operator's statement that a key's history is complete. Leaving
@@ -642,9 +647,10 @@ document. No route builds a witness's first chain for a group. A
 witness that does not serve a group answers every route for it with
 `unknown-group`, and stores nothing for the group. Two things are not
 covered by that sentence: a request to settle the group's founding
-entry (section 6.5 here), and receipt inspection, which comes before
-the witness asks whether it serves the group and can start recovery
-for a key (rule 11 of section 6.4 here).
+entry (section 6.5 here), and receipt inspection of a well-formed
+delivery, which comes before the witness asks whether it serves the
+group and can start recovery for a key (rule 11 of section 6.4
+here).
 
 The reason is the order of arrival. A witness that built its first
 chain from entries delivered one at a time by any caller would hold a
@@ -711,11 +717,33 @@ verifier that is behind, to keys replaced after it.
     recovery for a key makes no new settlement decision and signs no
     head with that key, for any group, a group it does not serve yet
     included (section 6.10 here).
-11. **It inspects every receipt it is shown.** Whenever a witness
-    reads a `Settled`, on a route or at admission, it tests the
-    receipt against each of its own keys before anything else is
+11. **It inspects every receipt it is shown in a well-formed
+    container.** A witness inspects a receipt exactly when the
+    container that carries it is well-formed. There are two
+    containers.
+    - *A delivered body* (section 6.7 here) is well-formed when the
+      path decodes (section 2.2 here), the body is within the size
+      limit and is one item of deterministic CBOR (section 2.1 here),
+      and that item is a `Settled` by the closed shape of §13: what
+      `bundle-shape` requires of a `Settled`, with no other key.
+    - *A bundle at admission* (section 6.3 here) is well-formed when
+      it passes step 1 of the bundle steps of §14: it is under the
+      cap, and it passes `bundle-encoding` and `bundle-shape`.
+
+    A container that is not well-formed is refused, a delivered body
+    with `malformed` and a bundle by not admitting the group. It is
+    evidence of nothing. The witness reads no receipt out of it, and
+    it starts no recovery, whatever bytes it holds. This is one test
+    with one answer: the container decodes by its closed shape or it
+    does not. A witness does not search a body that failed it for
+    something that looks like a receipt.
+
+    For every `Settled` of a well-formed container, the witness tests
+    the receipt against each of its own keys before anything else is
     decided about the request, the question whether it serves the
-    group included.
+    group included. An `op` that fails step 1 of §14 does not make
+    the container malformed: `op` is a byte string, and that is all
+    the shape asks of it.
     - *The entry hash* is that of the entry in `op`. An `op` from
       which no entry bytes can be read gives none, and the receipt is
       not tested.
@@ -738,11 +766,20 @@ verifier that is behind, to keys replaced after it.
     key the witness holds changes nothing: a claim is not evidence.
 
     Inspection is detection from what a witness is shown. Nobody is
-    made to show a witness anything, and three things it is shown it
-    cannot test: a request its operator's own rule turned away unread
-    (section 9 here), an `op` that yields no entry hash, and an
+    made to show a witness anything, and four things it is shown it
+    does not test: a request its operator's own rule turned away
+    unread (section 9 here), a body or a bundle that is not a
+    well-formed container, an `op` that yields no entry hash, and an
     unreadable entry whose parent is not in its chain, which has no
     sequence the witness can name.
+
+    Refusing to read a malformed container loses no detection against
+    an adversary. A party that holds a witness's key and does not
+    want the witness to learn of a signature does not send it, and a
+    relay that wants to hide one drops it. Neither needs to spoil the
+    body. A client built to this document sends well-formed bodies. A
+    later version may have a witness inspect more. That would make a
+    witness stricter, and no client depends on the difference.
 
 Two words are used exactly from here on.
 
@@ -775,9 +812,13 @@ of a route skips a gate only where its section says so.
 | G11 | Expiry (rule 5): the one reading of the clock. | `expired` |
 | G12 | The write (rules 2 and 10), then the answer. | the refusal of G6 or G7, when the write finds one |
 
-G1 comes before G2 only so far as a receipt has to be found in the
-body. A `Settled` that decodes as a map, with an `op` that fails
-step 1 of §14, is still inspected when its entry bytes can be read.
+On a route that carries a receipt, G1 has two parts, and G2 sits
+between them. The first part is the container: the test of rule 11.
+A request that fails it is refused (`malformed`) and is not
+inspected. The second part is the entry: step 1 of §14 on `op`
+(`entry-rejected`). It comes after G2, so a well-formed `Settled`
+with an `op` that fails step 1 of §14 is still inspected when its
+entry bytes can be read.
 
 G6 comes before G7, so a witness that is in recovery and also holds a
 finding answers `witness-recovering`. The two often come together. A
@@ -809,8 +850,9 @@ status 200.
 The request carries no receipt, so G2 does not apply. The witness
 takes the other gates in order, after G0.
 
-1. **G1.** It decodes the entry (§14 step 1). A failure is
-   `entry-rejected` with the verifier's reason.
+1. **G1.** The body is a `Proposal` (`malformed`), and its entry
+   decodes (§14 step 1). A failure there is `entry-rejected` with the
+   verifier's reason.
 2. **G3.** The witness serves the group, or the request is refused
    (`unknown-group`). A founding entry is the one exception: the group
    does not exist yet, and the witness goes on. It skips nothing else.
@@ -930,7 +972,11 @@ the entry need not be at the tip, the witness need not be in office,
 and expiry is part of the check of a receipt (§9). The witness takes
 the rest in order, after G0.
 
-1. **G1.** The body is a `Settled` (`malformed`).
+1. **G1, the container.** The request is a well-formed container as
+   rule 11 of section 6.4 here defines it: the path decodes, and the
+   body is one item of deterministic CBOR that is a `Settled` by the
+   closed shape of §13. Otherwise it is refused (`malformed`). A
+   request refused here is not inspected, and it starts no recovery.
 2. **G2, receipt inspection.** Rule 11 of section 6.4 here, on the
    request's receipt. An unexplained receipt under one of the
    witness's keys puts that key into recovery (section 6.10 here),
@@ -975,9 +1021,11 @@ the rest in order, after G0.
      status 201 when the record changed and 200 when it did not. From
      then on rule 7 of section 6.4 here applies.
 
-No return of this route comes before receipt inspection, apart from
-`malformed` for a body in which no receipt can be found. What
-inspection cannot test is in rule 11 of section 6.4 here.
+Two returns of this route come before receipt inspection, and no
+other: the operator's own refusal of a request it did not read (G0),
+and `malformed` at step 1 for a request that is not a well-formed
+container. Rule 11 of section 6.4 here says why neither is inspected,
+and what inspection cannot test in a request that is.
 
 A rival that was delivered before is not a row, so step 6 does not
 answer for it. It is judged again at step 9 and gets the same `placed`
@@ -1336,7 +1384,9 @@ not say how. A server that refuses for such a rule answers
 `unauthorized` or `limit`. The rule is applied before the request is
 read (gate G0 of section 6.4 here, and before step 1 of each registrar
 route), so a request it turns away has no other effect: a witness does
-not inspect a receipt in a request it did not read. An operator's rule never changes what a
+not inspect a receipt in a request it did not read. The only other
+request a witness does not inspect is one that is not a well-formed
+container (rule 11 of section 6.4 here). An operator's rule never changes what a
 route does for a caller it admits, and it is never a reason to accept
 an entry that fails its check.
 
@@ -1633,6 +1683,10 @@ Witness:
 | `recovery-race` | A settlement in group B under K has passed its gates and not yet written its row when K enters recovery through group A. The row is not written, and the answer is `witness-recovering`. |
 | `own-receipt-on-known-entry` | The register holds a witness-only replacement E as settled by the exit key. E is delivered again with a valid receipt under the witness's key K. 200, `known`, the row for E is unchanged, and K is in recovery: settle and head under K answer `witness-recovering` in every group. |
 | `own-receipt-other-time` | An entry the witness settled at time T is delivered with a receipt under K at another time. `known`, the row keeps T, and K is in recovery. |
+| `own-receipt-malformed-container` | A `Settled` with one more outer key that this document does not name, carrying a receipt that verifies under K and that the register does not explain. `malformed`, no row is written, and K is not in recovery: settle and head under K answer as before. The same with a `keys` that is an empty array, and with a body that is not deterministic CBOR. |
+| `own-receipt-well-formed` | The same `op` and receipt in a well-formed `Settled`. K is in recovery, whatever the answer to the delivery. The same in a well-formed `Settled` whose `op` fails step 1 of §14 and whose entry bytes can be read: `entry-rejected`, and K is in recovery. |
+| `own-receipt-forged-well-formed` | A well-formed `Settled` whose receipt does not verify under any key the witness holds, with `by` `witness`. No recovery. |
+| `admission-malformed-bundle` | Admission with a bundle that has an unknown key in one `Settled`, and that holds a receipt that verifies under K. Not admitted, nothing is written, and K is not in recovery. The same receipt in a bundle that passes `bundle-encoding` and `bundle-shape` and is not admitted for another reason: K is in recovery. |
 | `own-receipt-claimed` | A delivered receipt that does not verify under K, on an entry of the chain and on a new entry. No recovery. |
 | `own-receipt-on-refused-entry` | A delivered entry that fails its check, whose parent is in the chain, with a receipt that verifies under K. The request is refused, and K is in recovery. |
 | `admission-own-receipt` | A group is admitted with a log that holds a receipt under the witness's key K. The witness had no register for the group, so the receipt is unexplained. The rows are written and K is in recovery. |

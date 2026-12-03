@@ -26,4 +26,4 @@ Out of scope, not owed here:
 - Folding and archiving this change. The orchestrator does that.
 
 - [x] Record of the third advise: `reviews/2026-12-02-advise-astra-3.md`, send-back at `b2dbbec` by `astra-arch-review`. U1 to U3 resolved; one required change.
-- [ ] V1 (third advise, change 1): sections 2.1, 6.4 G1/G2, 6.7 step 1 and admission. Take the receipt out of a delivered body and inspect it before the closed-map and shape rejection; keep `malformed` and import nothing; correct the design table's 6.7 step-1 cell; add a case (unexplained own-key receipt plus an extra outer field). Not amended yet: the orchestrator decides whether a fourth round goes ahead.
+- [x] V1 (third advise, change 1): sections 6.3, 6.4 rule 11 and G1/G2, 6.7 step 1 and closing paragraph, 9, 11. Satisfied by the reader's second option, as the orchestrator decided (campaign DECISION 4, `steer.md`): a witness inspects a receipt exactly when its container is well-formed, and a malformed container is refused, read for no receipt, and starts no recovery. `design.md`, "After the third advise", has every return that comes before inspection. Whether it is resolved is the reader's to say.
