@@ -358,11 +358,12 @@ them by hand. A branch that jumped ahead skipped them: founding jumped
 past recovery, `known` returned before a receipt was looked at, and
 the parent check came before the settled lookup.
 
-**The fix.** The witness now has one ordered list of gates, G1 to G12
+**The fix.** The witness now has one ordered list of gates, G0 to G12
 (draft 6.4), and every witness route is written as those gates in that
 order, saying which it does not have and why. Receipt inspection is a
-rule of its own (rule 11) and a gate (G4) that sits before every
-return but one. The registrar's proposal routes take the settled
+rule of its own (rule 11) and a gate (G2) that sits before every
+return of a request that carries a receipt, the question whether the
+witness serves the group included. The registrar's proposal routes take the settled
 lookup first. A new settlement decision and an imported row are
 defined terms, so "stops" has one meaning.
 
@@ -373,7 +374,7 @@ Filled by walking the draft's steps as written. Columns:
 - **Recovery**: rule 10, gate G6.
 - **Finding**: rule 7, gate G7.
 - **Retry**: the contract of draft 8.1 (asked again, same answer).
-- **Inspection**: rule 11, gate G4. Witness only: a registrar signs
+- **Inspection**: rule 11, gate G2. Witness only: a registrar signs
   nothing and holds no key.
 - **Atomic**: rule 2, the write is one write with the tip.
 
@@ -395,7 +396,8 @@ Filled by walking the draft's steps as written. Columns:
 | 9 `not-approved` / `entry-rejected` / `unreadable` | passed | passed | same until signatures are added | n/a | no write |
 | 10 `expired` | passed | passed | same | n/a | no write |
 | 11 lost the race, back to step 4 | re-applied at 5, and inside the write | re-applied at 6, and inside the write | answered from the winner's row or `sequence-settled` | n/a | the loser wrote nothing |
-| 12 `Settled` after the write | applied at 5 and again inside the write | applied at 6 and again inside the write | a repeat is answered at 4 | n/a | row, tip, state, record tip in one write |
+| 11 the write finds recovery or a finding | applied inside the write, across groups for recovery (6.1) | applied inside the write | same refusal | n/a | nothing written |
+| 12 `Settled` after the write | applied at 5 and again inside the write | applied at 6 and again inside the write | a repeat is answered at 4 | n/a | row, tip, state in one write, and the record's tip when it holds no finding. The time is the one clock reading of step 10 |
 
 **6.6 head**
 
@@ -406,21 +408,22 @@ Filled by walking the draft's steps as written. Columns:
 | 3 `witness-recovering` | applied here | | same | n/a | no write |
 | 4 `group-conflict` / `group-unsupported` | passed | applied here | same | n/a | no write |
 | 5 `not-witness` | passed | passed | same | n/a | no write |
-| 6 the head | passed at 3 | passed at 4 | a new head each time, by contract | n/a | nothing is stored; the route is serialized with the register (6.1), so the tip it signs over is a committed one |
+| 6 the head | passed at 3, and again at the signature: signing is serialized with the start of recovery for the key, in any group (6.1) | passed at 4, and again at the signature | a new head each time, by contract | n/a | nothing is stored; the route is serialized with the register (6.1), so the tip it signs over is a committed one |
 
 **6.7 delivery to a witness**
 
 | Return point | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
-| 1 `malformed` / `entry-rejected` (decode) | not a gate here: a delivery decides nothing | not a gate, same reason | same | not reached: nothing decodes to inspect | no write |
-| 2 `unknown-group` | not a gate | not a gate | same | not reached: the witness has no chain and no sequence for the group. A receipt under its key for a group it does not serve is inspected at admission (6.3) | no write |
-| 3 `parent-unknown` | not a gate | not a gate | same until parents are delivered | not reached, stated in the draft: no parent, so no sequence, so no transcript. Inspected when delivered after its parents | no write |
-| 3 `entry-rejected` `xid-mismatch` (founding) | not a gate | not a gate | same | not reached: the entry is not of this group, so the transcript's XID is not this path's | no write |
-| 5 `known` | not a gate | not a gate | this is the retry contract | applied at 4, before this return; the row is unchanged | recovery start, if any, is its own durable write |
-| 6 `entry-rejected` / `not-settled` (check) | not a gate | not a gate | same | applied at 4, before this return; recovery stands though the request is refused (draft 7 states the exception) | recovery start only |
-| 7 `chain` | not a gate: an imported row decides nothing | not a gate: the row is written, the record's tip stays (§14.1) | a repeat is `known` | applied at 4 | row, tip, state in one write; the record's tip too unless a finding is held |
-| 8 `ignored` | not a gate | not a gate | same | applied at 4 | no write but recovery start |
-| 8 `rival` | not a gate | merged as §14.1; rule 7 applies from here | a repeat is `rival` with 200, the record unchanged | applied at 4 | the finding is one write to the record |
+| 1 `malformed` (the body is not a `Settled`) | not a gate here: a delivery decides nothing | not a gate, same reason | same | not reached: there is no receipt to find. The one return before inspection, stated in the draft | no write |
+| 3 `entry-rejected` (the entry does not decode) | not a gate | not a gate | same | applied at 2 when entry bytes can be read from `op`; otherwise there is no entry hash, a stated limit of rule 11 | recovery start only |
+| 4 `unknown-group` | not a gate | not a gate | same | applied at 2: sequence 0 for a founding entry, or the body's `seq` | recovery start only; nothing for the group |
+| 5 `parent-unknown` | not a gate | not a gate | same until parents are delivered | applied at 2, at the body's `seq`. An unreadable entry with no parent in the chain has no sequence to test, a stated limit | recovery start only |
+| 5 `entry-rejected` `xid-mismatch` (founding) | not a gate | not a gate | same | applied at 2, over the XID in the path | recovery start only |
+| 6 `known` | not a gate | not a gate | this is the retry contract | applied at 2, before this return; the row is unchanged | recovery start, if any, is its own durable write |
+| 7 `entry-rejected` / `not-settled` (check) | not a gate | not a gate | same | applied at 2, both labels whatever `by` says; recovery stands though the request is refused (draft 7 states the exception) | recovery start only |
+| 8 `chain` | not a gate: an imported row decides nothing | not a gate: the row is written, the record's tip stays (§14.1) | a repeat is `known` | applied at 2 | row, tip, state in one write; the record's tip too unless a finding is held |
+| 9 `ignored` | not a gate | not a gate | same answer | applied at 2 | no write but recovery start |
+| 9 `rival` | not a gate | merged as §14.1; rule 7 applies from here | a repeat is `rival` with 200, the record unchanged | applied at 2. A rival under the witness's own key always starts recovery | the finding is one write to the record |
 
 **6.8 read from a witness**
 
@@ -433,8 +436,15 @@ Filled by walking the draft's steps as written. Columns:
 
 | Outcome | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
-| not admitted (verdict not accept, or the chain does not end at the tip given) | n/a | a finding in the bundle is a verdict other than accept: not admitted | n/a: not a route | none: nothing is stored from a bundle that is not admitted. The operator sees the refusal | no write |
-| admitted | not a gate: imported rows. The key may be put into recovery by the inspection | none, or it is not admitted | n/a | every receipt of the bundle, before the rows are written, in the same write | all rows at once |
+| refused: the witness already serves the group | n/a | n/a | n/a: not a route | none: the bundle is not read. What the witness lacks comes by delivery, which inspects | no write |
+| not admitted (verdict not accept, or the chain does not end at the tip given) | n/a | a finding in the bundle is a verdict other than accept: not admitted | n/a | applied to every receipt of the bundle before the verdict is acted on; recovery stands though nothing is admitted | recovery start only |
+| admitted | not a gate: imported rows | none, or it is not admitted | n/a | every receipt of the bundle, chain and rivals; any under the witness's keys is unexplained and starts recovery | all rows at once; serialized with the group's routes (6.1) |
+
+**10.2 custody**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| `malformed` / the answer | not a gate: no decision, no signature | n/a: no group is read | same answer for the same keys held | n/a: no receipt | no write |
 
 **5.5 submit a proposal (registrar)**
 
@@ -463,14 +473,55 @@ Filled by walking the draft's steps as written. Columns:
 
 | Return point | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
-| 1 `xid-mismatch`; 2 `parent-unknown` | n/a | n/a | same | n/a: a registrar signs nothing, so a second receipt asks nothing of it (stated in 5.8 step 3) | no write |
-| 1 founding installed | n/a | n/a | a repeat is `known` | n/a | chain and the proposal's status in one write |
-| 3 `known` | n/a | n/a | the retry contract; the request's receipt is deliberately not read | n/a | no write |
+| 1 `entry-rejected` | n/a | n/a | same | n/a: a registrar signs nothing, so a second receipt asks nothing of it (stated in 5.8 step 2) | no write |
+| 2 `known` | n/a | n/a | the retry contract; the request's receipt is deliberately not read | n/a | no write |
+| 3 `parent-unknown` | n/a | n/a | same | n/a | no write |
 | 4 `entry-rejected` / `not-settled` | n/a | n/a | same | n/a | no write |
+| 5 founding installed | n/a | n/a | a repeat is `known` | n/a | chain and the proposal's status in one write |
 | 5 `chain` | n/a | n/a | a repeat is `known` | n/a | entry, tip, and the superseding of other proposals in one write |
-| 6 `rival` / `retired` | n/a | n/a | a repeat is `known`, or `retired` again | n/a | one write, or none |
+| 5 `rival` / `retired` | n/a | n/a | a repeat is `known`, or `retired` again | n/a | one write, or none |
 
 One thing the table showed that the text did not say: the registrar's
 writes at 5.8 steps 1 and 5 touch the chain and the proposals
 together. The draft now says a registrar's request is all or nothing
 (5.2 rule 8).
+
+### The independent read
+
+After the table, one fresh reader with no access to this file or the
+reviews walked every route of the draft literally and reported
+eighteen points and six doubtful ones. Those that were real, and what
+changed:
+
+- The gate order answered `witness-recovering` where three conformance
+  cases expected a finding. A rival under the witness's own key, and
+  any established unreadable entry, is itself an unexplained receipt.
+  The order stands (recovery first), the draft now says the two come
+  together and which answer wins, and the cases were corrected.
+- Receipt inspection came after "does the witness serve the group",
+  after the parent lookup, and only for `by` `witness`. It is now the
+  first thing done with a `Settled`, at every sequence the witness can
+  name (0 for a founding entry, the body's `seq`, the parent's plus
+  one), under both labels. What it still cannot test is listed in
+  rule 11.
+- The operator's own access rule had no place in the order. It is G0,
+  before the request is read.
+- The witness read its clock twice, at the expiry gate and at the
+  write. It reads it once.
+- A head could be signed after recovery began in another group. Head
+  signing is now serialized with the start of recovery for the key.
+- Admission of a group already served, and admission racing a route,
+  were undefined. Admission is for an unserved group and is serialized
+  with the group's routes.
+- "One party for each key" read two ways. A witness is one party with
+  one register for a group, whatever keys it holds; recovery is per
+  key.
+- Smaller: a case that contradicted the routes for an unknown group,
+  the retry line for rivals, rule 2 against the record's tip under a
+  finding, the status of a proposal that is both superseded and
+  expired, the registrar's delivery steps out of order, the custody
+  route's errors, and two sentences that said more than the group
+  standard does.
+
+Left as stated limits: a witness that has lost rows and does not know
+it; and that inspection is detection from what a witness is shown.

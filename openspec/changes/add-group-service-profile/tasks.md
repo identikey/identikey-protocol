@@ -11,9 +11,10 @@
 - [x] T7 (advise 2026-12-02, safety claim): `independent` only on the tester's own keys; another member's word is a separate result; knowledge that the operator holds a key is kept. Draft sections 10.3, 10.4, design F14.
 - Each of T1 to T7 is written into the draft; `design.md`, "After the first advise", says where. Whether they are resolved is the reader's to say.
 - [x] Second advise at `809af7c` by `astra-arch-review`: send-back, three required changes (`reviews/2026-12-02-advise-astra-2.md`). T1, T2, T3, T6, T7 resolved. T4 and T5 partly resolved. The first review's rulings stand.
-- [ ] U1 (advise 2026-12-02, recovery / signing safety; repeats T4): a founding entry skips the recovery check in the settle steps, so a key in recovery could take on a new group. Draft sections 6.5 steps 2 and 4, 6.10.
-- [ ] U2 (advise 2026-12-02, recovery detection; repeats T4): a delivered entry the chain already has answers `known` before an own-key receipt on it is examined. Also what admission does with unexplained own-key receipts. Draft section 6.7 step 3 and last paragraph, 6.3.
-- [ ] U3 (advise 2026-12-02, HTTP interoperability; repeats T5): a non-founding proposal submitted again after it settled gets `parent-not-tip` from step 2, where 8.1 and the case promise 200 `settled`. Draft section 5.5 step 2, 8.1, 11.
+- [x] U1 (advise 2026-12-02, recovery / signing safety; repeats T4): a founding entry skips the recovery check in the settle steps, so a key in recovery could take on a new group. Draft sections 6.5 steps 2 and 4, 6.10.
+- [x] U2 (advise 2026-12-02, recovery detection; repeats T4): a delivered entry the chain already has answers `known` before an own-key receipt on it is examined. Also what admission does with unexplained own-key receipts. Draft section 6.7 step 3 and last paragraph, 6.3.
+- [x] U3 (advise 2026-12-02, HTTP interoperability; repeats T5): a non-founding proposal submitted again after it settled gets `parent-not-tip` from step 2, where 8.1 and the case promise 200 `settled`. Draft section 5.5 step 2, 8.1, 11.
+- U1 to U3 are written into the draft with one gate order for every witness route (draft 6.4). `design.md`, "After the second advise", has every return point against every general rule, and what one independent literal read found. Whether they are resolved is the reader's to say.
 - [ ] Fresh advise after preparation
 - [ ] Write `docs/standards/identikey-group-service-v1.md` from the accepted draft, and remove the draft copy from this change.
 - [ ] Add the standard's row to `docs/standards/README.md`.
