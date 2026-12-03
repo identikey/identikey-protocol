@@ -1418,10 +1418,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dialoguer",
  "ed25519-dalek",
  "fips204",
+ "identikey-group",
+ "identikey-group-client",
  "identikey-wallet",
  "rand_core 0.6.4",
+ "serde_json",
  "tempfile",
 ]
 

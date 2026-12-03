@@ -98,11 +98,13 @@ drive a group without the CLI.
     posts it later. Any party can add signatures this way, which is
     also the seam for the managed approval ceremony.
 12. **Confirmation.** A signature cannot be withdrawn (§8.6). Before it
-    signs, a command prints what the entry does. Where the independence
-    test runs and the result is not `independent` with the exit
-    `outside`, the command asks; `--yes` answers for a script. On a
-    terminal it prompts. Without a terminal and without `--yes` it
-    refuses.
+    signs, a command prints what the entry does and, where the entry
+    touches the policy, roster, or exit, the independence test. Then
+    every command that signs (`found`, `propose`, `approve`,
+    `add-key`, `exit`) asks, whatever the test says; `--yes` answers
+    for a script. On a terminal it prompts. With `--json`, or without
+    a terminal, and without `--yes`, it refuses. `settle` and
+    `deliver` sign nothing and do not ask.
 13. **Output.** Text for a person. `--json` prints one JSON object per
     command, with identifiers in base58. Exit status: 0 done, 1 error
     or refusal, 2 a verdict other than accept from `verify`.

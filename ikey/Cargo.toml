@@ -12,6 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 identikey-wallet = { path = "../crates/identikey-wallet" }
+identikey-group = { path = "../crates/identikey-group" }
+identikey-group-client = { path = "../crates/identikey-group-client" }
+dialoguer = { workspace = true }
+serde_json = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 ed25519-dalek = { workspace = true }
@@ -20,3 +24,4 @@ rand_core = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+identikey-group-client = { path = "../crates/identikey-group-client", features = ["memory-server"] }
