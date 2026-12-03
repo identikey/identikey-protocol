@@ -160,11 +160,14 @@ A **settled** entry is an approved entry with a settlement record
 (§9). The chain a service holds is made of settled entries and of
 nothing else, and a service's **tip** is the last of them.
 
-An **established unreadable entry** is an entry the service cannot
-read that passes the four checks of §15 against the state at its
-parent. It is not a settled entry and is never part of a chain or a
-tip (§9.2): a service cannot compute the state after it. A service
-keeps it as a rival, whatever its parent is, the tip included (§13).
+A **checked unreadable entry** is an entry the service cannot read
+that passes the four checks of §15 against the state at its parent.
+It is not a settled entry and is never part of a chain or a tip
+(§9.2): a service cannot compute the state after it. A service keeps
+it as a rival, whatever its parent is, the tip included (§13). Whether
+it is established, in the group standard's sense, also depends on the
+second check and on the record of the verifier that is shown it (§15),
+and that is for each verifier to decide.
 
 ---
 
@@ -207,7 +210,7 @@ For each group:
 - The **served chain**: settled entries from sequence 0, each the
   child of the one before. Its last entry is the registrar's **tip**.
 - **Rivals**: settled entries that are not in the served chain and
-  whose parent is, and established unreadable entries whose parent is
+  whose parent is, and checked unreadable entries whose parent is
   in the served chain (section 3 here).
 - **Proposals**: entries that are open or approved against the state
   at the tip and are not settled. A group with no settled founding
@@ -231,7 +234,7 @@ A registrar does these things.
 
 1. **It checks before it stores.** It stores a proposal only when the
    entry is open or approved against the state at its tip. It stores a
-   settled entry, or an established unreadable entry, only when the
+   settled entry, or a checked unreadable entry, only when the
    entry is that against the state at its parent, and the parent is an
    entry of the served chain. It stores a founding entry only when the
    entry bytes hash to the XID in the path (§3). This is not trust. One invalid entry in a served
@@ -482,7 +485,7 @@ receipt, and a rival.
    settlement record (§9), and which one a bundle carries does not
    change replay.
 4. **The check.** The entry is settled against the state at its
-   parent, or is an established unreadable entry there (section 3
+   parent, or is a checked unreadable entry there (section 3
    here), or the request is refused. A failure of steps 1 to 7 of §14
    is `entry-rejected` with the verifier's reason. An approved entry
    whose receipt is not a settlement record is `not-settled` with the
@@ -492,7 +495,7 @@ receipt, and a rival.
    status 201, `placed` `chain`, and it is the new tip. The proposals
    at the old tip that are not this entry become `superseded`.
 6. **Anything else is a rival**: a settled entry whose parent is an
-   earlier entry of the chain, and an established unreadable entry
+   earlier entry of the chain, and a checked unreadable entry
    whatever its parent. Status 201, `placed` `rival`, and the tip is
    as it was. Or the request is refused with `retired` under rule 4 of
    section 5.2 here.
@@ -1318,7 +1321,7 @@ Registrar:
 | `entry-exit` | A witness-only replacement with an exit receipt. `chain`. |
 | `entry-not-settled` | An approved entry with a receipt by another key. `not-settled`, `receipt-invalid`. |
 | `entry-parent-unknown` | A settled entry whose parent is not in the chain. `parent-unknown`. |
-| `entry-unreadable-rival` | An established unreadable entry whose parent is the tip. `rival`, the tip does not move, and every later bundle carries it in `rival`. A verifier with no record gives unsupported at its sequence. |
+| `entry-unreadable-rival` | A checked unreadable entry whose parent is the tip. `rival`, the tip does not move, and every later bundle carries it in `rival`. A verifier with no record gives unsupported at its sequence. |
 | `entry-after-unreadable` | After that, a settled entry that extends the tip is `chain`, and a second settled entry beside an earlier entry of the chain is `rival`. A verifier with no record, given the bundle, stores the conflict and the unsupported sequence, and the lower governs. |
 | `entry-unreadable-successor` | An entry whose parent is the unreadable entry. `parent-unknown`. |
 | `entries-out-of-order` | A registrar at sequence 2 is delivered the entry at 5. `parent-unknown`, with the tip at 2. Delivered 3, 4, 5 in order, each is `chain`. |

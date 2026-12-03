@@ -344,5 +344,3 @@ required changes. Each is answered in the draft:
 
 The reader's non-blocking note on F6 (a refused retired rival may
 count again later) is now in the draft, 5.2 rule 4.
-5. Does any sentence of the draft change, or appear to change, a rule
-   of the group standard?
