@@ -377,7 +377,8 @@ the parent check came before the settled lookup.
 (draft 6.4), and every witness route is written as those gates in that
 order, saying which it does not have and why. Receipt inspection is a
 rule of its own (rule 11) and a gate (G2) that sits before every
-return of a request that carries a receipt, the question whether the
+return of a request that carries a receipt in a well-formed container
+(the boundary was fixed after the third advise, below), the question whether the
 witness serves the group included. The registrar's proposal routes take the settled
 lookup first. A new settlement decision and an imported row are
 defined terms, so "stops" has one meaning.
@@ -399,7 +400,7 @@ Filled by walking the draft's steps as written. Columns:
 
 | Return point | Recovery | Finding | Retry | Inspection | Atomic |
 |---|---|---|---|---|---|
-| 1 `entry-rejected` (decode) | n/a: nothing is decided | n/a | same refusal | n/a: the request carries no receipt | no write |
+| 1 `malformed` (the body is not a `Proposal`) or `entry-rejected` (decode) | n/a: nothing is decided | n/a | same refusal | n/a: the request carries no receipt | no write |
 | 2 `unknown-group` | n/a: nothing is decided | n/a | same refusal | n/a | no write |
 | 3 `parent-unknown` | n/a | n/a | same until entries are delivered | n/a | no write |
 | 4 the row's `Settled` (own key) | not applied, by rule: answering again is not a decision (G5 before G6) | not applied, same reason | this is the retry contract | n/a | no write |
@@ -516,7 +517,7 @@ changed:
   together and which answer wins, and the cases were corrected.
 - Receipt inspection came after "does the witness serve the group",
   after the parent lookup, and only for `by` `witness`. It is now the
-  first thing done with a `Settled`, at every sequence the witness can
+  first thing done with a well-formed `Settled`, at every sequence the witness can
   name (0 for a founding entry, the body's `seq`, the parent's plus
   one), under both labels. What it still cannot test is listed in
   rule 11.
@@ -597,3 +598,13 @@ its request has nothing to inspect and is not listed: 6.5 (a
 
 Each return is the unread refusal or a container that is not
 well-formed. There is no third kind.
+
+## After the fourth advise
+
+`reviews/2026-12-02-advise-astra-4.md`: accept at `5fee313`, no
+required change. Its two non-blocking notes are answered above: the
+two historical sentences now carry the boundary, and the 6.5 table
+row names `malformed`. One citation was made exact when the standard
+was written into `docs/standards/`: "step 1 of the bundle steps of
+§14" became "step 1 of §14.1", which is how the reader read it. No
+other byte of the accepted draft changed.

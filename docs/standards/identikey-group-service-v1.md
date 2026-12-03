@@ -727,7 +727,7 @@ verifier that is behind, to keys replaced after it.
       and that item is a `Settled` by the closed shape of §13: what
       `bundle-shape` requires of a `Settled`, with no other key.
     - *A bundle at admission* (section 6.3 here) is well-formed when
-      it passes step 1 of the bundle steps of §14: it is under the
+      it passes step 1 of §14.1: it is under the
       cap, and it passes `bundle-encoding` and `bundle-shape`.
 
     A container that is not well-formed is refused, a delivered body
