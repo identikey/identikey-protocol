@@ -344,3 +344,133 @@ required changes. Each is answered in the draft:
 
 The reader's non-blocking note on F6 (a refused retired rival may
 count again later) is now in the draft, 5.2 rule 4.
+
+## After the second advise
+
+`reviews/2026-12-02-advise-astra-2.md`, send-back at `809af7c`, three
+required changes: U1 and U2 repeat T4, U3 repeats T5. The orchestrator
+ruled (campaign DECISION 3) to amend and send to the same reader a
+third time, and to fix the cause and not only the three paths.
+
+**The cause.** The general rules were each stated once (recovery, the
+finding stop, the retry contract), and each route's step list placed
+them by hand. A branch that jumped ahead skipped them: founding jumped
+past recovery, `known` returned before a receipt was looked at, and
+the parent check came before the settled lookup.
+
+**The fix.** The witness now has one ordered list of gates, G1 to G12
+(draft 6.4), and every witness route is written as those gates in that
+order, saying which it does not have and why. Receipt inspection is a
+rule of its own (rule 11) and a gate (G4) that sits before every
+return but one. The registrar's proposal routes take the settled
+lookup first. A new settlement decision and an imported row are
+defined terms, so "stops" has one meaning.
+
+### Every return point, against every general rule
+
+Filled by walking the draft's steps as written. Columns:
+
+- **Recovery**: rule 10, gate G6.
+- **Finding**: rule 7, gate G7.
+- **Retry**: the contract of draft 8.1 (asked again, same answer).
+- **Inspection**: rule 11, gate G4. Witness only: a registrar signs
+  nothing and holds no key.
+- **Atomic**: rule 2, the write is one write with the tip.
+
+"n/a" means the rule cannot apply on that path, with the reason.
+
+**6.5 settle**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `entry-rejected` (decode) | n/a: nothing is decided | n/a | same refusal | n/a: the request carries no receipt | no write |
+| 2 `unknown-group` | n/a: nothing is decided | n/a | same refusal | n/a | no write |
+| 3 `parent-unknown` | n/a | n/a | same until entries are delivered | n/a | no write |
+| 4 the row's `Settled` (own key) | not applied, by rule: answering again is not a decision (G5 before G6) | not applied, same reason | this is the retry contract | n/a | no write |
+| 4 `sequence-settled` (row by another key) | n/a | n/a | same refusal | n/a | no write |
+| 5 `witness-recovering` | applied here, founding included | | same while in recovery | n/a | no write |
+| 6 `group-conflict` / `group-unsupported` | passed at 5 | applied here | same | n/a | no write |
+| 7 `sequence-settled` (parent not tip) | passed | passed | same refusal | n/a | no write |
+| 8 `not-witness` / `unauthorized` | passed | passed | same | n/a | no write |
+| 9 `not-approved` / `entry-rejected` / `unreadable` | passed | passed | same until signatures are added | n/a | no write |
+| 10 `expired` | passed | passed | same | n/a | no write |
+| 11 lost the race, back to step 4 | re-applied at 5, and inside the write | re-applied at 6, and inside the write | answered from the winner's row or `sequence-settled` | n/a | the loser wrote nothing |
+| 12 `Settled` after the write | applied at 5 and again inside the write | applied at 6 and again inside the write | a repeat is answered at 4 | n/a | row, tip, state, record tip in one write |
+
+**6.6 head**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `malformed` | n/a | n/a | same | n/a: no receipt | no write |
+| 2 `unknown-group` | n/a | n/a | same | n/a | no write |
+| 3 `witness-recovering` | applied here | | same | n/a | no write |
+| 4 `group-conflict` / `group-unsupported` | passed | applied here | same | n/a | no write |
+| 5 `not-witness` | passed | passed | same | n/a | no write |
+| 6 the head | passed at 3 | passed at 4 | a new head each time, by contract | n/a | nothing is stored; the route is serialized with the register (6.1), so the tip it signs over is a committed one |
+
+**6.7 delivery to a witness**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `malformed` / `entry-rejected` (decode) | not a gate here: a delivery decides nothing | not a gate, same reason | same | not reached: nothing decodes to inspect | no write |
+| 2 `unknown-group` | not a gate | not a gate | same | not reached: the witness has no chain and no sequence for the group. A receipt under its key for a group it does not serve is inspected at admission (6.3) | no write |
+| 3 `parent-unknown` | not a gate | not a gate | same until parents are delivered | not reached, stated in the draft: no parent, so no sequence, so no transcript. Inspected when delivered after its parents | no write |
+| 3 `entry-rejected` `xid-mismatch` (founding) | not a gate | not a gate | same | not reached: the entry is not of this group, so the transcript's XID is not this path's | no write |
+| 5 `known` | not a gate | not a gate | this is the retry contract | applied at 4, before this return; the row is unchanged | recovery start, if any, is its own durable write |
+| 6 `entry-rejected` / `not-settled` (check) | not a gate | not a gate | same | applied at 4, before this return; recovery stands though the request is refused (draft 7 states the exception) | recovery start only |
+| 7 `chain` | not a gate: an imported row decides nothing | not a gate: the row is written, the record's tip stays (§14.1) | a repeat is `known` | applied at 4 | row, tip, state in one write; the record's tip too unless a finding is held |
+| 8 `ignored` | not a gate | not a gate | same | applied at 4 | no write but recovery start |
+| 8 `rival` | not a gate | merged as §14.1; rule 7 applies from here | a repeat is `rival` with 200, the record unchanged | applied at 4 | the finding is one write to the record |
+
+**6.8 read from a witness**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| `malformed`, `unknown-group`, `unknown-sequence` | n/a | n/a | same | n/a: no receipt is given | no write |
+| the row's `Settled` | not applied, by rule: no decision (G5) | not applied, same | same bytes each time | n/a | no write |
+
+**6.3 admission (operator act)**
+
+| Outcome | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| not admitted (verdict not accept, or the chain does not end at the tip given) | n/a | a finding in the bundle is a verdict other than accept: not admitted | n/a: not a route | none: nothing is stored from a bundle that is not admitted. The operator sees the refusal | no write |
+| admitted | not a gate: imported rows. The key may be put into recovery by the inspection | none, or it is not admitted | n/a | every receipt of the bundle, before the rows are written, in the same write | all rows at once |
+
+**5.5 submit a proposal (registrar)**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `entry-rejected` | n/a: a registrar has no key | n/a: a registrar holds no finding and is never stopped (5.2 rule 6) | same | n/a | no write |
+| 2 `settled` view | n/a | n/a | this is the retry contract after settlement, before parent and expiry | n/a | no write |
+| 3 `not-founded` / `unknown-group` / `parent-not-tip` | n/a | n/a | same; a superseded proposal lands here | n/a | no write |
+| 4 `entry-rejected` / `unreadable` | n/a | n/a | same | n/a | no write |
+| 5 `expired` | n/a | n/a | same | n/a | no write |
+| 6 `key-signed` | n/a | n/a | same | n/a | nothing merged |
+| 6 stored or merged | n/a | n/a | a repeat merges nothing new, 200 | n/a | the merge is all or nothing |
+
+**5.7 add a signature (registrar)**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `settled` view | n/a | n/a | the retry contract after settlement | n/a | no write |
+| 2 `unknown-proposal` | n/a | n/a | same | n/a | no write |
+| 3 `parent-not-tip`, 4 `expired` | n/a | n/a | same | n/a | no write |
+| 5 200 nothing added / `key-signed` | n/a | n/a | the retry contract | n/a | no write |
+| 6, 7 `entry-rejected` | n/a | n/a | same | n/a | no write |
+| 8 stored | n/a | n/a | a repeat returns at 5 | n/a | one write |
+
+**5.8 delivery to a registrar**
+
+| Return point | Recovery | Finding | Retry | Inspection | Atomic |
+|---|---|---|---|---|---|
+| 1 `xid-mismatch`; 2 `parent-unknown` | n/a | n/a | same | n/a: a registrar signs nothing, so a second receipt asks nothing of it (stated in 5.8 step 3) | no write |
+| 1 founding installed | n/a | n/a | a repeat is `known` | n/a | chain and the proposal's status in one write |
+| 3 `known` | n/a | n/a | the retry contract; the request's receipt is deliberately not read | n/a | no write |
+| 4 `entry-rejected` / `not-settled` | n/a | n/a | same | n/a | no write |
+| 5 `chain` | n/a | n/a | a repeat is `known` | n/a | entry, tip, and the superseding of other proposals in one write |
+| 6 `rival` / `retired` | n/a | n/a | a repeat is `known`, or `retired` again | n/a | one write, or none |
+
+One thing the table showed that the text did not say: the registrar's
+writes at 5.8 steps 1 and 5 touch the chain and the proposals
+together. The draft now says a registrar's request is all or nothing
+(5.2 rule 8).
