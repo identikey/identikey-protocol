@@ -15,7 +15,7 @@
 - [x] U2 (advise 2026-12-02, recovery detection; repeats T4): a delivered entry the chain already has answers `known` before an own-key receipt on it is examined. Also what admission does with unexplained own-key receipts. Draft section 6.7 step 3 and last paragraph, 6.3.
 - [x] U3 (advise 2026-12-02, HTTP interoperability; repeats T5): a non-founding proposal submitted again after it settled gets `parent-not-tip` from step 2, where 8.1 and the case promise 200 `settled`. Draft section 5.5 step 2, 8.1, 11.
 - U1 to U3 are written into the draft with one gate order for every witness route (draft 6.4). `design.md`, "After the second advise", has every return point against every general rule, and what one independent literal read found. Whether they are resolved is the reader's to say.
-- [ ] Fresh advise after preparation
+- [x] Fresh advise after preparation — accepted `5fee3132c5ecf5a27955d7b2ad358caa160967bc` by `astra-arch-review` (`reviews/2026-12-02-advise-astra-4.md`).
 - [ ] Write `docs/standards/identikey-group-service-v1.md` from the accepted draft, and remove the draft copy from this change.
 - [ ] Add the standard's row to `docs/standards/README.md`.
 - [ ] Check the written standard against `identikey-group-v1.md`: every section it cites exists and says what the profile says it says, every §17.1 name it uses is spelled as §17.1 spells it, and every internal reference points at the section it means.
