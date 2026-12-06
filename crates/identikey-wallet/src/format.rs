@@ -201,6 +201,32 @@ pub fn encrypt_wallet_with_key_nonce<I: WalletIdentity>(
     Ok(output)
 }
 
+/// Encrypt a wallet under `password` with a fresh random salt and nonce.
+///
+/// Never prompts and reads no environment variable or keychain entry.
+pub fn seal_with_password<I: WalletIdentity>(
+    data: &WalletData<I>,
+    password: &str,
+    params: &WalletParams,
+) -> Result<Vec<u8>> {
+    let mut salt = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut salt);
+    let key = zeroize::Zeroizing::new(derive_key(password, &salt)?);
+    encrypt_wallet_with_key(data, &key, &salt, params)
+}
+
+/// Decrypt wallet bytes with `password`. The counterpart of
+/// [`seal_with_password`]; never prompts.
+pub fn open_with_password<I: WalletIdentity>(
+    bytes: &[u8],
+    password: &str,
+    params: &WalletParams,
+) -> Result<WalletData<I>> {
+    let salt = extract_salt(bytes, params)?;
+    let key = zeroize::Zeroizing::new(derive_key(password, &salt)?);
+    decrypt_wallet_with_key(bytes, &key, params)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

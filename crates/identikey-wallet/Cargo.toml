@@ -7,6 +7,13 @@ repository.workspace = true
 description = "Password-encrypted identity wallet: Argon2id + XChaCha20-Poly1305 file format, OS keychain caching, Gordian Envelope container"
 readme = "README.md"
 
+[features]
+default = ["prompt"]
+# Terminal password prompts for `Wallet::load` / `Wallet::save`. Applications
+# with their own password entry (a GUI) turn this off and call
+# `Wallet::create` / `Wallet::open`, which never prompt.
+prompt = ["dep:dialoguer"]
+
 [dependencies]
 anyhow = { workspace = true }
 argon2 = { workspace = true }
@@ -15,7 +22,7 @@ bc-envelope = { workspace = true }
 blake3 = { workspace = true }
 chacha20poly1305 = { workspace = true }
 identikey-secret = { path = "../identikey-secret", version = "0.1.0" }
-dialoguer = { workspace = true }
+dialoguer = { workspace = true, optional = true }
 directories = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }

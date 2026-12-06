@@ -28,7 +28,7 @@ pub use format::{KeyPair, WalletData, WalletParams};
 pub use identikey_secret::{
     MemorySecretStore, SealedSecret, SecretCommitment, SecretId, SecretMeta, SecretStore,
 };
-pub use storage::{Wallet, write_secret_file};
+pub use storage::{Wallet, write_new_secret_file, write_secret_file};
 
 /// Wallet parameters for the generic `ikey` tool and IdentiKey applications.
 pub const IDENTIKEY_PARAMS: WalletParams = WalletParams {
