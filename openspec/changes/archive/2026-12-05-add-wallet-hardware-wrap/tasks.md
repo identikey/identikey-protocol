@@ -16,6 +16,6 @@ Platform backends are a later bead, not this change. Steer 2026-12-05: land the 
 - Windows `TpmSecret`
 - Linux `TpmSecret`
 - [x] Fresh advise after preparation
-- [ ] ASK: spike hardware-secret-agree no-go — re-steer. Session Secure Enclave ECDH matched CryptoKit. Unsigned persist failed (-34018). Windows, Linux, presence, and a Developer ID build were not tested. Finding: docs/spikes/hardware-secret-agree/finding.md
+- [x] ASK: spike hardware-secret-agree no-go — re-steer. Decided 2026-12-05: land the format and software stand-in. Platform backends wait. Session ECDH matched; unsigned persist failed -34018.
 - [x] Advise 2026-12-05: creation compares SHA-256 of the software x-coordinate with `agree`'s already-hashed output. `device_slot_round_trip_and_backup` and `mismatched_secret_writes_nothing` cover it.
 - [x] ASK: spike hardware-secret-agree no-go — re-steer. Decided 2026-12-05: land the format and software stand-in. Platform backends wait.
