@@ -1,8 +1,15 @@
 # add-wallet-hardware-wrap
 
-> **PROPOSAL. Not activated.** Written 2026-12-05 at the user's request
-> from the identikey-desktop thread. No code or standard text changes
-> until the open decisions below are answered and the change is advised.
+> **ACTIVE BUILD**
+
+Campaign authority: "activate all and run" on ikp-wrq (2026-12-05).
+Preparation: design.md drafted by Fable 5.2 (medium) from the existing
+v2 shell in `crates/identikey-wallet/src/format.rs` and the enclave
+signers in `identikey-auth`. Outcome: revised. The byte layout, the
+hashed ECDH secret, `open_bound`, and the no-silent-fallback
+`create_bound` are in `design.md`. Authority bounds are the steer
+decisions and the proposal non-goals. Spike `hardware-secret-agree`
+is still unverified.
 
 **Rigor:** architecture (wallet file format, key custody, three platforms)
 
@@ -97,6 +104,22 @@ rejected.
 - macOS: needs a Developer ID signed build with the keychain access
   group entitlement (Team ID 3GZ9RHNYZM). Unsigned dev builds cannot
   persist a Secure Enclave key and will take the password slot.
+
+## User journey & surfaces
+
+A person creating a wallet on a machine with hardware gets a device
+slot. Touch ID or Windows Hello runs once at creation, then again on
+each unlock, in addition to the passphrase. Linux asks only for the
+passphrase, and the device must be this one. If hardware cannot
+produce a secret, the app shows that the file will be password-only
+and writes today's v2 file. Signup on the desktop does not finish
+until they export a backup or decline. The backup asks for its own
+longer passphrase and opens on any machine with that passphrase alone.
+Opening the device-bound file on another machine fails without the
+hardware key and does not spend Argon2.
+
+The crate does not draw that UI. `slots()` and the typed errors are
+what the desktop brief (ikp-wrq.3) reads.
 
 ## Out of scope
 

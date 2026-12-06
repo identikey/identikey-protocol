@@ -19,6 +19,7 @@ pub mod basic;
 pub mod credential;
 pub mod envelope;
 pub mod format;
+pub mod slots;
 pub mod storage;
 
 pub use basic::BasicIdentity;

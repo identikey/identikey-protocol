@@ -23,7 +23,7 @@ enclave = [
 [dependencies]
 # Classical signatures
 ed25519-dalek = { workspace = true }
-p256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
 # Post-quantum signatures (FIPS 204 / ML-DSA), pure Rust, no C deps
 fips204 = "0.4"
 # Fingerprints + identifiers

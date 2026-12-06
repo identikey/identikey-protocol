@@ -21,7 +21,11 @@ base64 = { workspace = true }
 bc-envelope = { workspace = true }
 blake3 = { workspace = true }
 chacha20poly1305 = { workspace = true }
+identikey-auth = { path = "../identikey-auth", version = "0.1.0", default-features = false }
 identikey-secret = { path = "../identikey-secret", version = "0.1.0" }
+hkdf = "0.12"
+p256 = { version = "0.13", features = ["arithmetic", "ecdh"] }
+sha2 = "0.10"
 dialoguer = { workspace = true, optional = true }
 directories = { workspace = true }
 rand = { workspace = true }

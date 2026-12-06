@@ -65,6 +65,10 @@ pub struct Wallet<I: WalletIdentity> {
     salt: [u8; 32],
     /// False until a real key is set. A wallet without one must not be written.
     keyed: bool,
+    /// Set for an IKEYW v3 file. `key` is then the random wallet key and
+    /// `persist` rewrites the body under the stored header.
+    bound_header: Option<Vec<u8>>,
+    slot_infos: Vec<crate::slots::SlotInfo>,
 }
 
 impl<I: WalletIdentity> Drop for Wallet<I> {
@@ -98,6 +102,8 @@ impl<I: WalletIdentity> Wallet<I> {
                 key: [0u8; 32], // Placeholder, will be set on save
                 salt,
                 keyed: false,
+                bound_header: None,
+                slot_infos: Vec::new(),
             });
         }
 
@@ -115,6 +121,8 @@ impl<I: WalletIdentity> Wallet<I> {
                     key,
                     salt,
                     keyed: true,
+                    bound_header: None,
+                    slot_infos: Vec::new(),
                 });
             }
             // Cached key didn't work (different wallet?), fall through to password prompt
@@ -137,6 +145,8 @@ impl<I: WalletIdentity> Wallet<I> {
             key,
             salt,
             keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         })
     }
 
@@ -156,6 +166,8 @@ impl<I: WalletIdentity> Wallet<I> {
             key,
             salt,
             keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         };
         let encrypted = encrypt_wallet_with_key(&wallet.data, &wallet.key, &salt, I::PARAMS)?;
         write_new_secret_file(&wallet.path, &encrypted).map_err(|e| {
@@ -174,6 +186,19 @@ impl<I: WalletIdentity> Wallet<I> {
         let path = path.into();
         let encrypted = fs::read(&path)
             .with_context(|| format!("Failed to read wallet from {}", path.display()))?;
+        if encrypted.len() >= 6 && encrypted[5] == 3 {
+            let opened = crate::slots::open_password(&encrypted, &password, I::PARAMS)
+                .map_err(|e| anyhow!(e.to_string()))?;
+            return Ok(Self {
+                data: opened.data,
+                path,
+                key: opened.wallet_key,
+                salt: [0u8; 32],
+                keyed: true,
+                bound_header: Some(opened.header),
+                slot_infos: opened.slots,
+            });
+        }
         let salt = extract_salt(&encrypted, I::PARAMS)?;
         let key = derive_key(password, &salt)?;
         let data = decrypt_wallet_with_key(&encrypted, &key, I::PARAMS)
@@ -184,6 +209,8 @@ impl<I: WalletIdentity> Wallet<I> {
             key,
             salt,
             keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         })
     }
 
@@ -193,7 +220,12 @@ impl<I: WalletIdentity> Wallet<I> {
         if !self.keyed {
             anyhow::bail!("Wallet has no encryption key yet; refusing to write it");
         }
-        let encrypted = encrypt_wallet_with_key(&self.data, &self.key, &self.salt, I::PARAMS)?;
+        let encrypted = if let Some(header) = &self.bound_header {
+            crate::slots::reseal(&self.data, &self.key, header, I::PARAMS)
+                .map_err(|e| anyhow!(e.to_string()))?
+        } else {
+            encrypt_wallet_with_key(&self.data, &self.key, &self.salt, I::PARAMS)?
+        };
         write_secret_file(&self.path, &encrypted)
             .with_context(|| format!("Failed to write wallet to {}", self.path.display()))
     }
@@ -316,7 +348,77 @@ impl<I: WalletIdentity> Wallet<I> {
             key,
             salt,
             keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         }
+    }
+
+    /// Write a v3 file with one device slot. Writes nothing when the
+    /// hardware secret does not agree. Does not fall back to a password file.
+    pub fn create_bound(
+        path: impl Into<PathBuf>,
+        data: WalletData<I>,
+        password: &str,
+        hardware: &dyn identikey_auth::HardwareSecret,
+    ) -> std::result::Result<Self, crate::slots::WalletError> {
+        let path = path.into();
+        let (encrypted, wallet_key, header, slots) =
+            crate::slots::create_bound(&data, password, hardware, I::PARAMS)?;
+        write_new_secret_file(&path, &encrypted).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                crate::slots::WalletError::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("A wallet already exists at {}", path.display()),
+                ))
+            } else {
+                crate::slots::WalletError::Io(e)
+            }
+        })?;
+        Ok(Self {
+            data,
+            path,
+            key: wallet_key,
+            salt: [0u8; 32],
+            keyed: true,
+            bound_header: Some(header),
+            slot_infos: slots,
+        })
+    }
+
+    pub fn open_bound(
+        path: impl Into<PathBuf>,
+        password: &str,
+        hardware: Option<&dyn identikey_auth::HardwareSecret>,
+    ) -> std::result::Result<Self, crate::slots::WalletError> {
+        let path = path.into();
+        let encrypted = fs::read(&path).map_err(crate::slots::WalletError::Io)?;
+        let opened = crate::slots::open_bound(&encrypted, password, hardware, I::PARAMS)?;
+        Ok(Self {
+            data: opened.data,
+            path,
+            key: opened.wallet_key,
+            salt: [0u8; 32],
+            keyed: true,
+            bound_header: if opened.header.is_empty() {
+                None
+            } else {
+                Some(opened.header)
+            },
+            slot_infos: opened.slots,
+        })
+    }
+
+    pub fn export_backup(
+        &self,
+        dest: impl AsRef<std::path::Path>,
+        backup_password: &str,
+    ) -> std::result::Result<(), crate::slots::WalletError> {
+        let bytes = crate::slots::export_backup(&self.data, backup_password, I::PARAMS)?;
+        write_new_secret_file(dest.as_ref(), &bytes).map_err(crate::slots::WalletError::Io)
+    }
+
+    pub fn slots(&self) -> &[crate::slots::SlotInfo] {
+        &self.slot_infos
     }
 }
 

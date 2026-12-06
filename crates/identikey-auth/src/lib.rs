@@ -47,6 +47,7 @@ pub mod enclave;
 pub mod error;
 pub mod key;
 pub mod nonce;
+pub mod secret;
 pub mod signer;
 pub mod native_state;
 pub mod state;
@@ -60,6 +61,7 @@ pub use key::{
     ClassicalPublicKey, ClassicalSignature, Fingerprint, PqPublicKey, PqSignature,
 };
 pub use nonce::{ChallengeIssuer, InMemoryNonceStore, NonceStore};
+pub use secret::{HardwareSecret, P256Point, SoftwareSecret};
 pub use signer::{verify_classical, verify_pq, Signer, SoftwareSigner};
 pub use state::{
     observe, state_signing_payload, xid_for_control_key, Head, OperationalKey, StateRecord,

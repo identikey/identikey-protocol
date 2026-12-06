@@ -46,6 +46,12 @@ pub enum AuthError {
 
     #[error("crypto backend: {0}")]
     Backend(String),
+
+    #[error("no usable hardware secret on this machine")]
+    NoHardware,
+
+    #[error("hardware secret prompt was cancelled")]
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, AuthError>;
