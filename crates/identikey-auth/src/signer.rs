@@ -108,34 +108,6 @@ impl SoftwareSigner {
         self.pq = Some((sk, pk.into_bytes().to_vec()));
         Ok(self)
     }
-
-    /// Sign with a caller-supplied RNG. Ed25519 ignores it. P-256 uses it
-    /// for the ECDSA nonce, so a fixed RNG produces a fixed signature.
-    pub fn sign_classical_with_rng(
-        &self,
-        payload: &[u8],
-        rng: &mut (impl rand_core::CryptoRng + rand_core::RngCore),
-    ) -> Result<ClassicalSignature> {
-        match &self.classical {
-            ClassicalSecret::Ed25519(sk) => {
-                use ed25519_dalek::Signer as _;
-                let _ = rng;
-                let sig = sk.sign(payload);
-                Ok(ClassicalSignature {
-                    alg: ClassicalAlg::Ed25519,
-                    bytes: sig.to_bytes().to_vec(),
-                })
-            }
-            ClassicalSecret::P256(sk) => {
-                use p256::ecdsa::signature::RandomizedSigner;
-                let sig: p256::ecdsa::Signature = sk.sign_with_rng(rng, payload);
-                Ok(ClassicalSignature {
-                    alg: ClassicalAlg::P256,
-                    bytes: sig.to_bytes().to_vec(),
-                })
-            }
-        }
-    }
 }
 
 impl Signer for SoftwareSigner {
@@ -156,7 +128,26 @@ impl Signer for SoftwareSigner {
     }
 
     fn sign_classical(&self, payload: &[u8]) -> Result<ClassicalSignature> {
-        self.sign_classical_with_rng(payload, &mut rand_core::OsRng)
+        match &self.classical {
+            ClassicalSecret::Ed25519(sk) => {
+                use ed25519_dalek::Signer as _;
+                let sig = sk.sign(payload);
+                Ok(ClassicalSignature {
+                    alg: ClassicalAlg::Ed25519,
+                    bytes: sig.to_bytes().to_vec(),
+                })
+            }
+            ClassicalSecret::P256(sk) => {
+                // RFC 6979. `ecdsa` 0.16 mixes 32 bytes of that stream in as
+                // additional data. This is the login path; do not hedge it.
+                use p256::ecdsa::signature::Signer as _;
+                let sig: p256::ecdsa::Signature = sk.sign(payload);
+                Ok(ClassicalSignature {
+                    alg: ClassicalAlg::P256,
+                    bytes: sig.to_bytes().to_vec(),
+                })
+            }
+        }
     }
 
     fn pq_public_key(&self) -> Option<PqPublicKey> {

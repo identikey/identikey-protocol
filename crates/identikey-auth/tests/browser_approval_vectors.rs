@@ -43,10 +43,13 @@ fn sig_of(v: &serde_json::Value) -> ApprovalSignature {
 
 #[test]
 fn vectors_on_disk_match_the_generator() {
+    let generated = vector_document();
+    if std::env::var("IDENTIKEY_REGEN_VECTORS").is_ok() {
+        fs::write(path(), &generated).expect("write vectors");
+    }
     let on_disk = fs::read_to_string(path()).expect("committed vector file");
     assert_eq!(
-        on_disk,
-        vector_document(),
+        on_disk, generated,
         "regenerate the committed file from vector_document()"
     );
 }
@@ -57,14 +60,15 @@ fn every_case_on_disk_loads() {
         serde_json::from_str(&fs::read_to_string(path()).unwrap()).unwrap();
     assert_eq!(file["format"], "identikey-browser-approval-v1");
     let cases = file["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 5);
+    assert!(cases.len() > 5);
     for case in cases {
         match case["expect"].as_str().unwrap() {
             "ok" => {
                 let transcript = unhex(case["transcript"].as_str().unwrap());
                 let payload = unhex(case["payload"].as_str().unwrap());
                 assert_eq!(approval_payload(&transcript), payload);
-                let got = verify_approval(&transcript, &sig_of(&case["sig"])).unwrap();
+                let got = verify_approval(&transcript, &sig_of(&case["sig"]))
+                    .unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
                 assert_eq!(got.to_bytes(), transcript);
                 assert_eq!(transcript_bytes_from_payload(&payload).unwrap(), transcript);
             }
@@ -79,6 +83,11 @@ fn every_case_on_disk_loads() {
             "reject-signature" => {
                 let transcript = unhex(case["transcript"].as_str().unwrap());
                 assert!(verify_approval(&transcript, &sig_of(&case["sig"])).is_err());
+                if let Some(payload) = case["payload"].as_str() {
+                    let payload = unhex(payload);
+                    assert_ne!(approval_payload(&transcript), payload);
+                    assert!(transcript_bytes_from_payload(&payload).is_err());
+                }
             }
             other => panic!("expect {other}"),
         }

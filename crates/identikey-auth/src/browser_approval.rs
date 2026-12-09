@@ -5,9 +5,9 @@
 
 use dcbor::{CBORCase, Map, CBOR};
 
+use crate::algorithm::PqAlg;
 use crate::challenge::CONTEXT;
 use crate::error::{AuthError, Result};
-use crate::algorithm::PqAlg;
 use crate::key::{ClassicalPublicKey, ClassicalSignature, PqPublicKey, PqSignature};
 use crate::signer::verify_pq;
 use crate::signer::{verify_classical, Signer, SoftwareSigner};
@@ -18,6 +18,15 @@ pub const PURPOSE_OIDC: &str = "oidc-authorization";
 pub const MODE_LOCAL: &str = "local";
 /// `exp - iat` is at most this many seconds.
 pub const MAX_WINDOW_SECS: u64 = 300;
+/// A transcript larger than this is refused before any decode.
+pub const MAX_TRANSCRIPT_BYTES: usize = 8192;
+/// `iss` and every other text field, in bytes of UTF-8.
+pub const MAX_TEXT_LEN: usize = 2048;
+/// Transcript map, then the key or `oidc` map, then a scalar. Deeper input
+/// is refused before `dcbor` recurses.
+const MAX_CBOR_DEPTH: usize = 3;
+/// JSON numbers cannot carry a larger integer. `iat` and `exp` stay under it.
+const MAX_SAFE_UINT: u64 = (1 << 53) - 1;
 
 /// OIDC fields present only when the transcript purpose is `oidc-authorization`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +67,7 @@ pub struct ApprovalTranscript {
 /// approval algorithms. ML-DSA-87 is the native-identity parameter set:
 /// a 2,592-byte key and a 4,627-byte signature, FIPS 204 pure, empty context.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ApprovalPublicKey {
     Classical(ClassicalPublicKey),
     MlDsa87([u8; ML_DSA_87_PK]),
@@ -115,11 +125,21 @@ impl ApprovalPublicKey {
             .as_byte_string()
             .ok_or(AuthError::BrowserApproval("key"))?;
         match alg {
-            "ed25519" | "p256" => {
-                let alg = crate::ClassicalAlg::from_tag(alg)
-                    .map_err(|_| AuthError::BrowserApproval("key-alg"))?;
+            "ed25519" => {
+                if bytes.len() != 32 {
+                    return Err(AuthError::BrowserApproval("key-length"));
+                }
                 Ok(Self::Classical(ClassicalPublicKey {
-                    alg,
+                    alg: crate::ClassicalAlg::Ed25519,
+                    bytes: bytes.to_vec(),
+                }))
+            }
+            "p256" => {
+                if bytes.len() != 33 || (bytes[0] != 0x02 && bytes[0] != 0x03) {
+                    return Err(AuthError::BrowserApproval("key-length"));
+                }
+                Ok(Self::Classical(ClassicalPublicKey {
+                    alg: crate::ClassicalAlg::P256,
                     bytes: bytes.to_vec(),
                 }))
             }
@@ -181,6 +201,12 @@ impl ApprovalTranscript {
     /// non-local mode, and a window longer than [`MAX_WINDOW_SECS`] are
     /// rejected.
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        if data.len() > MAX_TRANSCRIPT_BYTES {
+            return Err(AuthError::BrowserApproval("size"));
+        }
+        if !shallow_and_complete(data) {
+            return Err(AuthError::BrowserApproval("depth"));
+        }
         let v = CBOR::try_from_data(data).map_err(|_| AuthError::BrowserApproval("cbor"))?;
         if v.to_cbor_data() != data {
             return Err(AuthError::BrowserApproval("not canonical"));
@@ -200,6 +226,10 @@ impl ApprovalTranscript {
     }
 
     fn from_cbor(v: &CBOR) -> Result<Self> {
+        let version = uint(get(v, "v")?)?;
+        if version != 1 {
+            return Err(AuthError::BrowserApproval("version"));
+        }
         let keys = map_keys(v)?;
         let purpose = text(get(v, "purpose")?)?;
         let expect: &[&str] = match purpose {
@@ -214,15 +244,11 @@ impl ApprovalTranscript {
             _ => return Err(AuthError::BrowserApproval("purpose")),
         };
         exact_keys(&keys, expect)?;
-        let version = uint(get(v, "v")?)?;
-        if version != 1 {
-            return Err(AuthError::BrowserApproval("version"));
-        }
         if text(get(v, "mode")?)? != MODE_LOCAL {
             return Err(AuthError::BrowserApproval("mode"));
         }
-        let issued_at = uint(get(v, "iat")?)?;
-        let expires_at = uint(get(v, "exp")?)?;
+        let issued_at = safe_uint(get(v, "iat")?)?;
+        let expires_at = safe_uint(get(v, "exp")?)?;
         if expires_at < issued_at || expires_at - issued_at > MAX_WINDOW_SECS {
             return Err(AuthError::BrowserApproval("window"));
         }
@@ -232,7 +258,7 @@ impl ApprovalTranscript {
             _ => return Err(AuthError::BrowserApproval("purpose")),
         };
         Ok(Self {
-            issuer: text(get(v, "iss")?)?.to_string(),
+            issuer: bounded_text(get(v, "iss")?)?.to_string(),
             use_for,
             request_id: arr16(get(v, "req")?)?,
             server_random: arr32(get(v, "srv")?)?,
@@ -283,13 +309,13 @@ impl OidcFields {
         };
         let nonce = match lookup(v, "nonce") {
             None => None,
-            Some(t) => Some(text(t)?.to_string()),
+            Some(t) => Some(bounded_text(t)?.to_string()),
         };
         Ok(Self {
-            client_id: text(get(v, "client_id")?)?.to_string(),
-            redirect_uri: text(get(v, "redirect_uri")?)?.to_string(),
-            code_challenge: text(get(v, "code_challenge")?)?.to_string(),
-            scope: text(get(v, "scope")?)?.to_string(),
+            client_id: bounded_text(get(v, "client_id")?)?.to_string(),
+            redirect_uri: bounded_text(get(v, "redirect_uri")?)?.to_string(),
+            code_challenge: bounded_text(get(v, "code_challenge")?)?.to_string(),
+            scope: bounded_text(get(v, "scope")?)?.to_string(),
             nonce,
             rp_state,
         })
@@ -320,8 +346,7 @@ pub fn transcript_bytes_from_payload(payload: &[u8]) -> Result<Vec<u8>> {
     if items.len() != 3 {
         return Err(AuthError::BrowserApproval("payload"));
     }
-    if items[0].as_text() != Some(CONTEXT) || items[1].as_text() != Some(PURPOSE_BROWSER_APPROVAL)
-    {
+    if items[0].as_text() != Some(CONTEXT) || items[1].as_text() != Some(PURPOSE_BROWSER_APPROVAL) {
         return Err(AuthError::BrowserApproval("payload"));
     }
     items[2]
@@ -333,7 +358,7 @@ pub fn transcript_bytes_from_payload(payload: &[u8]) -> Result<Vec<u8>> {
 /// Sign `transcript` with the operational classical key. The transcript's
 /// `key` must already be that operational public key.
 pub fn sign_approval(
-    signer: &SoftwareSigner,
+    signer: &dyn Signer,
     transcript: &ApprovalTranscript,
 ) -> Result<ApprovalSignature> {
     let ApprovalPublicKey::Classical(key) = &transcript.key else {
@@ -343,7 +368,15 @@ pub fn sign_approval(
         return Err(AuthError::BrowserApproval("key"));
     }
     let payload = approval_payload(&transcript.to_bytes());
-    Ok(ApprovalSignature::Classical(signer.sign_classical(&payload)?))
+    let mut sig = signer.sign_classical(&payload)?;
+    if sig.alg == crate::ClassicalAlg::P256 {
+        let parsed = p256::ecdsa::Signature::from_slice(&sig.bytes)
+            .map_err(|_| AuthError::BrowserApproval("sig"))?;
+        if let Some(low) = parsed.normalize_s() {
+            sig.bytes = low.to_bytes().to_vec();
+        }
+    }
+    Ok(ApprovalSignature::Classical(sig))
 }
 
 /// Sign with an ML-DSA-87 operational key. The signature is FIPS 204 pure
@@ -376,6 +409,9 @@ pub fn verify_approval(
     let payload = approval_payload(transcript_bytes);
     match (&transcript.key, signature) {
         (ApprovalPublicKey::Classical(key), ApprovalSignature::Classical(sig)) => {
+            if key.alg == crate::ClassicalAlg::P256 {
+                p256_low_s(sig)?;
+            }
             verify_classical(key, &payload, sig)?;
         }
         (ApprovalPublicKey::MlDsa87(key), ApprovalSignature::MlDsa87(sig)) => {
@@ -415,7 +451,9 @@ fn map_keys(v: &CBOR) -> Result<Vec<String>> {
 
 fn lookup<'a>(v: &'a CBOR, name: &str) -> Option<&'a CBOR> {
     let map = v.as_map()?;
-    map.iter().find(|(k, _)| k.as_text() == Some(name)).map(|(_, v)| v)
+    map.iter()
+        .find(|(k, _)| k.as_text() == Some(name))
+        .map(|(_, v)| v)
 }
 
 fn get<'a>(v: &'a CBOR, name: &str) -> Result<&'a CBOR> {
@@ -426,11 +464,114 @@ fn text(v: &CBOR) -> Result<&str> {
     v.as_text().ok_or(AuthError::BrowserApproval("text"))
 }
 
+fn bounded_text(v: &CBOR) -> Result<&str> {
+    let t = text(v)?;
+    if t.len() > MAX_TEXT_LEN {
+        return Err(AuthError::BrowserApproval("text-length"));
+    }
+    Ok(t)
+}
+
 fn uint(v: &CBOR) -> Result<u64> {
     match v.as_case() {
         CBORCase::Unsigned(n) => Ok(*n),
         _ => Err(AuthError::BrowserApproval("uint")),
     }
+}
+
+fn safe_uint(v: &CBOR) -> Result<u64> {
+    let n = uint(v)?;
+    if n > MAX_SAFE_UINT {
+        return Err(AuthError::BrowserApproval("uint"));
+    }
+    Ok(n)
+}
+
+fn p256_low_s(sig: &ClassicalSignature) -> Result<()> {
+    let parsed = p256::ecdsa::Signature::from_slice(&sig.bytes)
+        .map_err(|_| AuthError::BrowserApproval("sig"))?;
+    if parsed.normalize_s().is_some() {
+        return Err(AuthError::BrowserApproval("high-s"));
+    }
+    Ok(())
+}
+
+/// Lengths fit, one top-level item, nesting no deeper than [`MAX_CBOR_DEPTH`].
+/// Non-recursive so a nest of arrays cannot overflow the stack.
+fn shallow_and_complete(data: &[u8]) -> bool {
+    let mut open: Vec<u64> = Vec::new();
+    let mut pos: usize = 0;
+    let mut top_read = false;
+    loop {
+        match open.last_mut() {
+            None if top_read => break,
+            None => top_read = true,
+            Some(0) => {
+                open.pop();
+                continue;
+            }
+            Some(n) => *n = n.saturating_sub(1),
+        }
+        let Some(&initial) = data.get(pos) else {
+            return false;
+        };
+        let major = initial >> 5;
+        let info = initial & 0x1f;
+        let width: usize = match info {
+            0..=23 => 0,
+            24 => 1,
+            25 => 2,
+            26 => 4,
+            27 => 8,
+            _ => return false,
+        };
+        let Some(start) = pos.checked_add(1) else {
+            return false;
+        };
+        let Some(end) = start.checked_add(width) else {
+            return false;
+        };
+        let arg = if width == 0 {
+            u64::from(info)
+        } else {
+            let Some(bytes) = data.get(start..end) else {
+                return false;
+            };
+            bytes.iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+        };
+        pos = end;
+        match major {
+            2 | 3 => {
+                let Ok(len) = usize::try_from(arg) else {
+                    return false;
+                };
+                let Some(next) = pos.checked_add(len) else {
+                    return false;
+                };
+                if next > data.len() {
+                    return false;
+                }
+                pos = next;
+            }
+            4 => open.push(arg),
+            5 => {
+                let Some(items) = arg.checked_mul(2) else {
+                    return false;
+                };
+                open.push(items);
+            }
+            6 => open.push(1),
+            _ => {}
+        }
+        if open.len() > MAX_CBOR_DEPTH {
+            return false;
+        }
+        let left = data.len().saturating_sub(pos);
+        if open.iter().any(|n| *n > left as u64) {
+            return false;
+        }
+    }
+    pos == data.len()
 }
 
 fn exact_keys(got: &[String], expect_sorted: &[&str]) -> Result<()> {
@@ -488,136 +629,360 @@ fn sample_approval(key: ApprovalPublicKey, use_for: ApprovalUse) -> ApprovalTran
     }
 }
 
-/// The committed vector document. Fixed seeds, no clock and no OS RNG.
+/// The committed vector document. Fixed seeds. P-256 uses RFC 6979.
+/// ML-DSA-87 uses `keygen_from_seed` and `try_sign_with_seed`.
+#[doc(hidden)]
+#[allow(clippy::vec_init_then_push)]
 pub fn vector_document() -> String {
     let ed_seed = blake3::derive_key("identikey-browser-approval-v1 ed25519", b"vector");
     let p_seed = blake3::derive_key("identikey-browser-approval-v1 p256", b"vector");
+    let ml_seed = [0x87u8; 32];
+    let ml_sign_seed = [0x5au8; 32];
     let ed = SoftwareSigner::from_ed25519_seed(ed_seed);
     let p256 = SoftwareSigner::from_p256_seed(p_seed).expect("vector p256 scalar");
     let first = sample_transcript(ed.classical_public_key(), ApprovalUse::FirstPartySession);
+    let oidc_fields = OidcFields {
+        client_id: "rp.example".into(),
+        redirect_uri: "https://rp.example/cb".into(),
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
+        scope: "openid".into(),
+        nonce: Some("n-1".into()),
+        rp_state: Some([0x33; 32]),
+    };
     let oidc = sample_transcript(
         p256.classical_public_key(),
+        ApprovalUse::OidcAuthorization(oidc_fields.clone()),
+    );
+    let oidc_plain = sample_transcript(
+        p256.classical_public_key(),
         ApprovalUse::OidcAuthorization(OidcFields {
-            client_id: "rp.example".into(),
-            redirect_uri: "https://rp.example/cb".into(),
-            code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
-            scope: "openid".into(),
-            nonce: Some("n-1".into()),
-            rp_state: Some([0x33; 32]),
+            nonce: None,
+            rp_state: None,
+            ..oidc_fields
         }),
     );
+    let mut window = first.clone();
+    window.expires_at = window.issued_at + MAX_WINDOW_SECS;
     let ed_sig = sign_approval(&ed, &first).expect("ed25519");
-    let mut rng = VectorRng {
-        seed: blake3::derive_key("identikey-browser-approval-v1 p256-nonce", b"vector"),
-        n: 0,
-    };
-    let p_sig = p256
-        .sign_classical_with_rng(&approval_payload(&oidc.to_bytes()), &mut rng)
-        .expect("p256");
-    let remote = rewrite_mode_remote(&first.to_bytes());
-    let embedded = embedded_map_payload(&first);
+    let p_sig = sign_approval(&p256, &oidc).expect("p256");
+    let plain_sig = sign_approval(&p256, &oidc_plain).expect("p256 plain");
+    let window_sig = sign_approval(&ed, &window).expect("window");
+    use fips204::traits::{KeyGen as _, SerDes as _, Signer as _};
+    let (ml_pk, ml_sk) = fips204::ml_dsa_87::KG::keygen_from_seed(&ml_seed);
+    let ml = sample_approval(
+        ApprovalPublicKey::MlDsa87(ml_pk.into_bytes()),
+        ApprovalUse::FirstPartySession,
+    );
+    let ml_payload = approval_payload(&ml.to_bytes());
+    let ml_raw = ml_sk
+        .try_sign_with_seed(&ml_sign_seed, &ml_payload, &[])
+        .expect("ml-dsa-87");
+    let ml_sig = ApprovalSignature::MlDsa87(ml_raw.to_vec());
+
+    let mut cases: Vec<String> = Vec::new();
+    cases.push(ok_case("first-party-ed25519", &first.to_bytes(), &ed_sig));
+    cases.push(ok_case("oidc-p256", &oidc.to_bytes(), &p_sig));
+    cases.push(ok_case(
+        "oidc-p256-no-nonce-no-rp-state",
+        &oidc_plain.to_bytes(),
+        &plain_sig,
+    ));
+    cases.push(ok_case("window-300", &window.to_bytes(), &window_sig));
+    cases.push(ok_case("ml-dsa-87", &ml.to_bytes(), &ml_sig));
+
+    let mut long = first.clone();
+    long.expires_at = long.issued_at + MAX_WINDOW_SECS + 1;
+    cases.push(reject_transcript("window-301", &long.to_bytes()));
+    long.expires_at = long.issued_at - 1;
+    cases.push(reject_transcript("exp-before-iat", &long.to_bytes()));
+    cases.push(reject_transcript(
+        "mode-remote-rejected",
+        &rewrite_mode_remote(&first.to_bytes()),
+    ));
+    cases.push(reject_transcript(
+        "unknown-top-level-key",
+        &map_with(&first.to_bytes(), |m| {
+            m.insert("extra", 1);
+        }),
+    ));
+    cases.push(reject_transcript(
+        "first-party-with-oidc",
+        &map_with(&first.to_bytes(), |m| {
+            m.insert("oidc", oidc_fields_cbor());
+        }),
+    ));
+    cases.push(reject_transcript(
+        "oidc-without-oidc-map",
+        &map_without(&oidc.to_bytes(), "oidc"),
+    ));
+    cases.push(reject_transcript(
+        "unknown-oidc-key",
+        &map_with(&oidc.to_bytes(), |m| {
+            let mut oidc_map = map_entry(m, "oidc").as_map().unwrap().clone();
+            oidc_map.insert("extra", 1);
+            m.insert("oidc", CBOR::from(oidc_map));
+        }),
+    ));
+    cases.push(reject_transcript(
+        "missing-oidc-scope",
+        &map_with(&oidc.to_bytes(), |m| {
+            let mut oidc_map = Map::new();
+            for (k, v) in map_entry(m, "oidc").as_map().unwrap().iter() {
+                if k.as_text() != Some("scope") {
+                    oidc_map.insert(k.clone(), v.clone());
+                }
+            }
+            m.insert("oidc", CBOR::from(oidc_map));
+        }),
+    ));
+    for (name, field, len) in [
+        ("req-len-15", "req", 15usize),
+        ("srv-len-31", "srv", 31),
+        ("tkt-len-17", "tkt", 17),
+        ("bind-len-31", "bind", 31),
+        ("xid-len-31", "xid", 31),
+        ("ast-len-31", "ast", 31),
+    ] {
+        cases.push(reject_transcript(
+            name,
+            &map_with(&first.to_bytes(), |m| {
+                m.insert(field, CBOR::to_byte_string(vec![0xab; len]));
+            }),
+        ));
+    }
+    cases.push(reject_transcript(
+        "rp-state-len-16",
+        &map_with(&oidc.to_bytes(), |m| {
+            let mut oidc_map = Map::new();
+            for (k, v) in map_entry(m, "oidc").as_map().unwrap().iter() {
+                if k.as_text() == Some("rp_state") {
+                    oidc_map.insert(k.clone(), CBOR::to_byte_string(vec![0x33; 16]));
+                } else {
+                    oidc_map.insert(k.clone(), v.clone());
+                }
+            }
+            m.insert("oidc", CBOR::from(oidc_map));
+        }),
+    ));
+    cases.push(reject_transcript(
+        "version-2",
+        &map_with(&first.to_bytes(), |m| {
+            m.insert("v", 2);
+        }),
+    ));
+    cases.push(reject_transcript(
+        "unknown-purpose",
+        &map_with(&first.to_bytes(), |m| {
+            m.insert("purpose", "nope");
+        }),
+    ));
+    cases.push(reject_transcript("non-minimal-integer", &[0x18, 0x01]));
+    cases.push(reject_transcript(
+        "unsorted-keys",
+        &[0xa2, 0x61, 0x62, 0x01, 0x61, 0x61, 0x02],
+    ));
+    let mut trailing = first.to_bytes();
+    trailing.push(0x00);
+    cases.push(reject_transcript("trailing-byte", &trailing));
+    cases.push(reject_transcript("nested-arrays", &[0x81; 200]));
+    let oversize = vec![0x81; MAX_TRANSCRIPT_BYTES + 1];
+    cases.push(reject_transcript(
+        "oversize",
+        &oversize,
+    ));
+    cases.push(reject_transcript(
+        "ed25519-key-len-0",
+        &key_len_case(&first.to_bytes(), "ed25519", &[]),
+    ));
+    cases.push(reject_transcript(
+        "ed25519-key-len-31",
+        &key_len_case(&first.to_bytes(), "ed25519", &[0x11; 31]),
+    ));
+    cases.push(reject_transcript(
+        "ed25519-key-len-4096",
+        &key_len_case(&first.to_bytes(), "ed25519", &[0x11; 4096]),
+    ));
+    let uncompressed = p256::ecdsa::SigningKey::from_bytes((&p_seed).into())
+        .expect("p256")
+        .verifying_key()
+        .to_encoded_point(false);
+    cases.push(reject_transcript(
+        "p256-uncompressed",
+        &key_len_case(&first.to_bytes(), "p256", uncompressed.as_bytes()),
+    ));
+    cases.push(reject_transcript(
+        "ml-dsa-65-rejected",
+        &key_len_case(&first.to_bytes(), "ml-dsa-65", &[1u8; 1952]),
+    ));
+    cases.push(reject_transcript(
+        "iss-too-long",
+        &map_with(&first.to_bytes(), |m| {
+            m.insert("iss", "i".repeat(MAX_TEXT_LEN + 1).as_str());
+        }),
+    ));
+
     let challenge_sig = ed
         .sign_classical(&crate::challenge::signing_payload(&first.to_bytes()))
         .expect("challenge");
+    cases.push(reject_signature(
+        "challenge-signature-rejected",
+        &first.to_bytes(),
+        &ApprovalSignature::Classical(challenge_sig),
+        None,
+    ));
+    let other = SoftwareSigner::from_ed25519_seed([9u8; 32]);
+    let wrong = other
+        .sign_classical(&approval_payload(&first.to_bytes()))
+        .expect("wrong key");
+    cases.push(reject_signature(
+        "wrong-key",
+        &first.to_bytes(),
+        &ApprovalSignature::Classical(wrong),
+        None,
+    ));
+    let embedded = embedded_map_payload(&first);
+    let embedded_sig = ed.sign_classical(&embedded).expect("embedded");
+    cases.push(reject_signature(
+        "embedded-map-rejected",
+        &first.to_bytes(),
+        &ApprovalSignature::Classical(embedded_sig),
+        Some(&embedded),
+    ));
+    let high = high_s(&p_sig);
+    cases.push(reject_signature(
+        "p256-high-s",
+        &oidc.to_bytes(),
+        &high,
+        None,
+    ));
+    cases.push(reject_signature(
+        "p256-der",
+        &oidc.to_bytes(),
+        &ApprovalSignature::Classical(ClassicalSignature {
+            alg: crate::ClassicalAlg::P256,
+            bytes: vec![0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01],
+        }),
+        None,
+    ));
+
     let mut out = String::new();
     out.push_str("{\n");
     out.push_str("  \"format\": \"identikey-browser-approval-v1\",\n");
     out.push_str("  \"seeds\": {\n");
     out.push_str(&format!("    \"ed25519\": \"{}\",\n", hex(&ed_seed)));
     out.push_str(&format!("    \"p256\": \"{}\",\n", hex(&p_seed)));
-    out.push_str("    \"p256_nonce\": \"BLAKE3 derive_key label 'identikey-browser-approval-v1 p256-nonce', context 'vector', then a counter. Not RFC 6979.\"\n");
+    out.push_str(
+        "    \"p256_nonce\": \"RFC 6979 via p256::ecdsa::SigningKey::sign. No extra RNG.\",\n",
+    );
+    out.push_str(&format!("    \"ml_dsa_87\": \"{}\",\n", hex(&ml_seed)));
+    out.push_str(&format!(
+        "    \"ml_dsa_87_sign\": \"{}\"\n",
+        hex(&ml_sign_seed)
+    ));
     out.push_str("  },\n");
     out.push_str("  \"cases\": [\n");
-    push_ok(&mut out, "first-party-ed25519", &first.to_bytes(), &ed_sig);
-    out.push_str(",\n");
-    push_ok(
-        &mut out,
-        "oidc-p256",
-        &oidc.to_bytes(),
-        &ApprovalSignature::Classical(p_sig),
-    );
-    out.push_str(",\n");
-    out.push_str("    {\n");
-    out.push_str("      \"name\": \"mode-remote-rejected\",\n");
-    out.push_str(&format!("      \"transcript\": \"{}\",\n", hex(&remote)));
-    out.push_str("      \"expect\": \"reject\"\n");
-    out.push_str("    },\n");
-    out.push_str("    {\n");
-    out.push_str("      \"name\": \"embedded-map-rejected\",\n");
-    out.push_str(&format!("      \"payload\": \"{}\",\n", hex(&embedded)));
-    out.push_str("      \"expect\": \"reject-payload\"\n");
-    out.push_str("    },\n");
-    out.push_str("    {\n");
-    out.push_str("      \"name\": \"challenge-signature-rejected\",\n");
-    out.push_str(&format!(
-        "      \"transcript\": \"{}\",\n",
-        hex(&first.to_bytes())
-    ));
-    out.push_str("      \"sig\": {\n");
-    out.push_str(&format!(
-        "        \"alg\": \"{}\",\n",
-        challenge_sig.alg.tag()
-    ));
-    out.push_str(&format!(
-        "        \"sig\": \"{}\"\n",
-        hex(&challenge_sig.bytes)
-    ));
-    out.push_str("      },\n");
-    out.push_str("      \"expect\": \"reject-signature\"\n");
-    out.push_str("    }\n");
-    out.push_str("  ]\n");
-    out.push_str("}\n");
+    out.push_str(&cases.join(",\n"));
+    out.push_str("\n  ]\n}\n");
     out
 }
 
-fn push_ok(out: &mut String, name: &str, transcript: &[u8], sig: &ApprovalSignature) {
-    out.push_str("    {\n");
-    out.push_str(&format!("      \"name\": \"{name}\",\n"));
-    out.push_str(&format!("      \"transcript\": \"{}\",\n", hex(transcript)));
-    out.push_str(&format!(
-        "      \"payload\": \"{}\",\n",
-        hex(&approval_payload(transcript))
-    ));
-    out.push_str("      \"sig\": {\n");
-    out.push_str(&format!("        \"alg\": \"{}\",\n", sig.alg_tag()));
-    out.push_str(&format!("        \"sig\": \"{}\"\n", hex(sig.bytes())));
-    out.push_str("      },\n");
-    out.push_str("      \"expect\": \"ok\"\n");
-    out.push_str("    }");
+fn ok_case(name: &str, transcript: &[u8], sig: &ApprovalSignature) -> String {
+    format!(
+        "    {{\n      \"name\": \"{name}\",\n      \"transcript\": \"{}\",\n      \"payload\": \"{}\",\n      \"sig\": {{\n        \"alg\": \"{}\",\n        \"sig\": \"{}\"\n      }},\n      \"expect\": \"ok\"\n    }}",
+        hex(transcript),
+        hex(&approval_payload(transcript)),
+        sig.alg_tag(),
+        hex(sig.bytes())
+    )
 }
 
-struct VectorRng {
-    seed: [u8; 32],
-    n: u64,
+fn reject_transcript(name: &str, transcript: &[u8]) -> String {
+    format!(
+        "    {{\n      \"name\": \"{name}\",\n      \"transcript\": \"{}\",\n      \"expect\": \"reject\"\n    }}",
+        hex(transcript)
+    )
 }
 
-impl rand_core::RngCore for VectorRng {
-    fn next_u32(&mut self) -> u32 {
-        let mut b = [0u8; 4];
-        self.fill_bytes(&mut b);
-        u32::from_le_bytes(b)
-    }
-    fn next_u64(&mut self) -> u64 {
-        let mut b = [0u8; 8];
-        self.fill_bytes(&mut b);
-        u64::from_le_bytes(b)
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        let mut off = 0;
-        while off < dest.len() {
-            let block = blake3::keyed_hash(&self.seed, &self.n.to_le_bytes());
-            self.n = self.n.wrapping_add(1);
-            let take = (dest.len() - off).min(32);
-            dest[off..off + take].copy_from_slice(&block.as_bytes()[..take]);
-            off += take;
+fn reject_signature(
+    name: &str,
+    transcript: &[u8],
+    sig: &ApprovalSignature,
+    payload: Option<&[u8]>,
+) -> String {
+    let payload = match payload {
+        Some(p) => format!("      \"payload\": \"{}\",\n", hex(p)),
+        None => String::new(),
+    };
+    format!(
+        "    {{\n      \"name\": \"{name}\",\n      \"transcript\": \"{}\",\n{payload}      \"sig\": {{\n        \"alg\": \"{}\",\n        \"sig\": \"{}\"\n      }},\n      \"expect\": \"reject-signature\"\n    }}",
+        hex(transcript),
+        sig.alg_tag(),
+        hex(sig.bytes())
+    )
+}
+
+fn map_entry<'a>(m: &'a Map, name: &str) -> &'a CBOR {
+    m.iter()
+        .find(|(k, _)| k.as_text() == Some(name))
+        .map(|(_, v)| v)
+        .expect(name)
+}
+
+fn map_with(canonical: &[u8], edit: impl FnOnce(&mut Map)) -> Vec<u8> {
+    let cbor = CBOR::try_from_data(canonical).expect("canonical");
+    let mut map = cbor.as_map().expect("map").clone();
+    edit(&mut map);
+    CBOR::from(map).to_cbor_data()
+}
+
+fn map_without(canonical: &[u8], drop_key: &str) -> Vec<u8> {
+    map_with(canonical, |m| {
+        let mut next = Map::new();
+        for (k, v) in m.iter() {
+            if k.as_text() != Some(drop_key) {
+                next.insert(k.clone(), v.clone());
+            }
         }
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
+        *m = next;
+    })
 }
-impl rand_core::CryptoRng for VectorRng {}
+
+fn key_len_case(canonical: &[u8], alg: &str, key: &[u8]) -> Vec<u8> {
+    map_with(canonical, |m| {
+        let mut key_map = Map::new();
+        key_map.insert("alg", alg);
+        key_map.insert("key", CBOR::to_byte_string(key));
+        m.insert("key", CBOR::from(key_map));
+    })
+}
+
+fn oidc_fields_cbor() -> CBOR {
+    let mut map = Map::new();
+    map.insert("client_id", "rp.example");
+    map.insert("redirect_uri", "https://rp.example/cb");
+    map.insert("code_challenge", "chal");
+    map.insert("scope", "openid");
+    CBOR::from(map)
+}
+
+fn high_s(sig: &ApprovalSignature) -> ApprovalSignature {
+    let ApprovalSignature::Classical(classical) = sig else {
+        panic!("p256");
+    };
+    let parsed = p256::ecdsa::Signature::from_slice(&classical.bytes).expect("sig");
+    assert!(parsed.normalize_s().is_none(), "RFC 6979 should be low-S");
+    use p256::elliptic_curve::ff::PrimeField;
+    let mut bytes = parsed.to_bytes();
+    let mut repr = p256::FieldBytes::default();
+    repr.copy_from_slice(&bytes[32..]);
+    let s = p256::Scalar::from_repr(repr).unwrap();
+    let neg = -s;
+    bytes[32..].copy_from_slice(neg.to_repr().as_slice());
+    ApprovalSignature::Classical(ClassicalSignature {
+        alg: crate::ClassicalAlg::P256,
+        bytes: bytes.to_vec(),
+    })
+}
 
 fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -649,26 +1014,6 @@ mod tests {
     use crate::algorithm::ClassicalAlg;
     use crate::challenge::{signing_payload, Challenge};
 
-    struct FixedRng(pub [u8; 32]);
-    impl rand_core::RngCore for FixedRng {
-        fn next_u32(&mut self) -> u32 {
-            u32::from_le_bytes(self.0[..4].try_into().unwrap())
-        }
-        fn next_u64(&mut self) -> u64 {
-            u64::from_le_bytes(self.0[..8].try_into().unwrap())
-        }
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
-            for (i, b) in dest.iter_mut().enumerate() {
-                *b = self.0[i % 32];
-            }
-        }
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), rand_core::Error> {
-            self.fill_bytes(dest);
-            Ok(())
-        }
-    }
-    impl rand_core::CryptoRng for FixedRng {}
-
     #[test]
     fn ed25519_and_p256_round_trip() {
         let ed = SoftwareSigner::from_ed25519_seed([7u8; 32]);
@@ -692,14 +1037,8 @@ mod tests {
             }),
         );
         let bytes = t.to_bytes();
-        let mut rng = FixedRng([3u8; 32]);
-        let sig = p
-            .sign_classical_with_rng(&approval_payload(&bytes), &mut rng)
-            .unwrap();
-        assert_eq!(
-            verify_approval(&bytes, &ApprovalSignature::Classical(sig)).unwrap(),
-            t
-        );
+        let sig = sign_approval(&p, &t).unwrap();
+        assert_eq!(verify_approval(&bytes, &sig).unwrap(), t);
     }
 
     #[test]
@@ -735,14 +1074,12 @@ mod tests {
         let ApprovalSignature::Classical(classical) = &approval else {
             panic!("ed25519");
         };
-        assert!(
-            verify_classical(
-                t.key.classical().unwrap(),
-                &signing_payload(&chal.to_bytes()),
-                classical
-            )
-            .is_err()
-        );
+        assert!(verify_classical(
+            t.key.classical().unwrap(),
+            &signing_payload(&chal.to_bytes()),
+            classical
+        )
+        .is_err());
         assert_ne!(approval_payload(&bytes), signing_payload(&bytes));
     }
 
@@ -801,5 +1138,14 @@ mod tests {
         assert!(ApprovalTranscript::from_bytes(&CBOR::from(map).to_cbor_data()).is_err());
         t.expires_at = t.issued_at + 301;
         assert!(ApprovalTranscript::from_bytes(&t.to_bytes()).is_err());
+        t.expires_at = t.issued_at + 300;
+        let sig = sign_approval(&ed, &t).unwrap();
+        assert!(verify_approval(&t.to_bytes(), &sig).is_ok());
+    }
+
+    #[test]
+    fn nested_arrays_do_not_abort() {
+        assert!(ApprovalTranscript::from_bytes(&vec![0x81; 10_000]).is_err());
+        assert!(ApprovalTranscript::from_bytes(&vec![0x81; 8_000]).is_err());
     }
 }
