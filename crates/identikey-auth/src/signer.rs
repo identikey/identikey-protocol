@@ -138,8 +138,7 @@ impl Signer for SoftwareSigner {
                 })
             }
             ClassicalSecret::P256(sk) => {
-                // RFC 6979. `ecdsa` 0.16 mixes 32 bytes of that stream in as
-                // additional data. This is the login path; do not hedge it.
+                // RFC 6979, additional data empty. This is the login path.
                 use p256::ecdsa::signature::Signer as _;
                 let sig: p256::ecdsa::Signature = sk.sign(payload);
                 Ok(ClassicalSignature {

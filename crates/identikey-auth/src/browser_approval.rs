@@ -10,7 +10,9 @@ use crate::challenge::CONTEXT;
 use crate::error::{AuthError, Result};
 use crate::key::{ClassicalPublicKey, ClassicalSignature, PqPublicKey, PqSignature};
 use crate::signer::verify_pq;
-use crate::signer::{verify_classical, Signer, SoftwareSigner};
+use crate::signer::{verify_classical, Signer};
+#[cfg(test)]
+use crate::signer::SoftwareSigner;
 
 pub const PURPOSE_BROWSER_APPROVAL: &str = "browser-approval";
 pub const PURPOSE_FIRST_PARTY: &str = "first-party-session";
@@ -19,7 +21,7 @@ pub const MODE_LOCAL: &str = "local";
 /// `exp - iat` is at most this many seconds.
 pub const MAX_WINDOW_SECS: u64 = 300;
 /// A transcript larger than this is refused before any decode.
-pub const MAX_TRANSCRIPT_BYTES: usize = 8192;
+pub const MAX_TRANSCRIPT_BYTES: usize = 16384;
 /// `iss` and every other text field, in bytes of UTF-8.
 pub const MAX_TEXT_LEN: usize = 2048;
 /// Transcript map, then the key or `oidc` map, then a scalar. Deeper input
@@ -322,6 +324,17 @@ impl OidcFields {
     }
 }
 
+/// The bytes that will be signed. Refuses a transcript this decoder would
+/// reject, including one whose encoder rewrote the text.
+fn signed_bytes(transcript: &ApprovalTranscript) -> Result<Vec<u8>> {
+    let canonical = transcript.to_bytes();
+    let decoded = ApprovalTranscript::from_bytes(&canonical)?;
+    if decoded != *transcript {
+        return Err(AuthError::BrowserApproval("not canonical"));
+    }
+    Ok(canonical)
+}
+
 /// `dcbor([CONTEXT, "browser-approval", bstr(transcript bytes)])`.
 pub fn approval_payload(transcript_bytes: &[u8]) -> Vec<u8> {
     CBOR::from(vec![
@@ -367,7 +380,8 @@ pub fn sign_approval(
     if key != &signer.classical_public_key() {
         return Err(AuthError::BrowserApproval("key"));
     }
-    let payload = approval_payload(&transcript.to_bytes());
+    let canonical = signed_bytes(transcript)?;
+    let payload = approval_payload(&canonical);
     let mut sig = signer.sign_classical(&payload)?;
     if sig.alg == crate::ClassicalAlg::P256 {
         let parsed = p256::ecdsa::Signature::from_slice(&sig.bytes)
@@ -387,11 +401,16 @@ pub fn sign_approval_ml_dsa87(
     secret: &fips204::ml_dsa_87::PrivateKey,
     transcript: &ApprovalTranscript,
 ) -> Result<ApprovalSignature> {
-    let ApprovalPublicKey::MlDsa87(_) = &transcript.key else {
+    let ApprovalPublicKey::MlDsa87(key) = &transcript.key else {
         return Err(AuthError::BrowserApproval("key"));
     };
-    use fips204::traits::Signer as _;
-    let payload = approval_payload(&transcript.to_bytes());
+    use fips204::traits::{SerDes as _, Signer as _};
+    let derived = secret.get_public_key().into_bytes();
+    if key != &derived {
+        return Err(AuthError::BrowserApproval("key"));
+    }
+    let canonical = signed_bytes(transcript)?;
+    let payload = approval_payload(&canonical);
     let sig = secret
         .try_sign(&payload, &[])
         .map_err(|e| AuthError::Backend(format!("ml-dsa-87 sign: {e}")))?;
@@ -599,8 +618,9 @@ fn arr32(v: &CBOR) -> Result<[u8; 32]> {
         .map_err(|_| AuthError::BrowserApproval("length"))
 }
 
+#[cfg(test)]
 /// A payload whose third element is the transcript map, not its bytes.
-pub fn embedded_map_payload(transcript: &ApprovalTranscript) -> Vec<u8> {
+fn embedded_map_payload(transcript: &ApprovalTranscript) -> Vec<u8> {
     CBOR::from(vec![
         CBOR::from(CONTEXT),
         CBOR::from(PURPOSE_BROWSER_APPROVAL),
@@ -609,10 +629,12 @@ pub fn embedded_map_payload(transcript: &ApprovalTranscript) -> Vec<u8> {
     .to_cbor_data()
 }
 
+#[cfg(test)]
 fn sample_transcript(key: ClassicalPublicKey, use_for: ApprovalUse) -> ApprovalTranscript {
     sample_approval(ApprovalPublicKey::Classical(key), use_for)
 }
 
+#[cfg(test)]
 fn sample_approval(key: ApprovalPublicKey, use_for: ApprovalUse) -> ApprovalTranscript {
     ApprovalTranscript {
         issuer: "https://auth.identikey.me".into(),
@@ -629,11 +651,12 @@ fn sample_approval(key: ApprovalPublicKey, use_for: ApprovalUse) -> ApprovalTran
     }
 }
 
+#[cfg(test)]
 /// The committed vector document. Fixed seeds. P-256 uses RFC 6979.
 /// ML-DSA-87 uses `keygen_from_seed` and `try_sign_with_seed`.
-#[doc(hidden)]
+/// Not part of the library API: the loader lives in this crate's tests.
 #[allow(clippy::vec_init_then_push)]
-pub fn vector_document() -> String {
+fn vector_document() -> String {
     let ed_seed = blake3::derive_key("identikey-browser-approval-v1 ed25519", b"vector");
     let p_seed = blake3::derive_key("identikey-browser-approval-v1 p256", b"vector");
     let ml_seed = [0x87u8; 32];
@@ -776,20 +799,39 @@ pub fn vector_document() -> String {
             m.insert("purpose", "nope");
         }),
     ));
-    cases.push(reject_transcript("non-minimal-integer", &[0x18, 0x01]));
+    let base = first.to_bytes();
+    cases.push(reject_transcript("non-minimal-integer", &widen_small_int(&base, b"v")));
+    cases.push(reject_transcript("unsorted-keys", &swap_first_pairs(&base)));
+    cases.push(reject_transcript("duplicate-key", &duplicate_key(&base, b"iss")));
+    cases.push(reject_transcript("indefinite-map", &indefinite_map(&base)));
     cases.push(reject_transcript(
-        "unsorted-keys",
-        &[0xa2, 0x61, 0x62, 0x01, 0x61, 0x61, 0x02],
+        "non-nfc-iss",
+        &replace_text(&base, b"iss", "e\u{0301}"),
     ));
-    let mut trailing = first.to_bytes();
-    trailing.push(0x00);
-    cases.push(reject_transcript("trailing-byte", &trailing));
-    cases.push(reject_transcript("nested-arrays", &[0x81; 200]));
-    let oversize = vec![0x81; MAX_TRANSCRIPT_BYTES + 1];
+    cases.push(reject_transcript("nested-key", &wrap_key_value(&base)));
+    let mut wide = oidc.clone();
+    if let ApprovalUse::OidcAuthorization(fields) = &mut wide.use_for {
+        let fill = |c: char| c.to_string().repeat(MAX_TEXT_LEN);
+        fields.client_id = fill('c');
+        fields.redirect_uri = fill('r');
+        fields.scope = fill('s');
+        fields.nonce = Some(fill('n'));
+    }
+    let wide_bytes = wide.to_bytes();
+    assert!(
+        wide_bytes.len() <= MAX_TRANSCRIPT_BYTES,
+        "field limits must fit, got {}",
+        wide_bytes.len()
+    );
+    let wide_sig = sign_approval(&p256, &wide).expect("wide");
+    cases.push(ok_case("oidc-text-at-field-limit", &wide_bytes, &wide_sig));
     cases.push(reject_transcript(
         "oversize",
-        &oversize,
+        &text_of_total_len(&base, MAX_TRANSCRIPT_BYTES + 1),
     ));
+    let mut trailing = base.clone();
+    trailing.push(0x00);
+    cases.push(reject_transcript("trailing-byte", &trailing));
     cases.push(reject_transcript(
         "ed25519-key-len-0",
         &key_len_case(&first.to_bytes(), "ed25519", &[]),
@@ -809,6 +851,12 @@ pub fn vector_document() -> String {
     cases.push(reject_transcript(
         "p256-uncompressed",
         &key_len_case(&first.to_bytes(), "p256", uncompressed.as_bytes()),
+    ));
+    let mut hybrid = vec![0x04u8; 33];
+    hybrid[1..].copy_from_slice(&[0x11; 32]);
+    cases.push(reject_transcript(
+        "p256-key-leading-04",
+        &key_len_case(&first.to_bytes(), "p256", &hybrid),
     ));
     cases.push(reject_transcript(
         "ml-dsa-65-rejected",
@@ -855,6 +903,35 @@ pub fn vector_document() -> String {
         &high,
         None,
     ));
+    let p_challenge = p256
+        .sign_classical(&crate::challenge::signing_payload(&oidc.to_bytes()))
+        .expect("p256 challenge");
+    cases.push(reject_signature(
+        "p256-challenge-signature",
+        &oidc.to_bytes(),
+        &ApprovalSignature::Classical(p_challenge),
+        None,
+    ));
+    let other_p = SoftwareSigner::from_p256_seed([9u8; 32]).expect("other p256");
+    let wrong_p = other_p
+        .sign_classical(&approval_payload(&oidc.to_bytes()))
+        .expect("wrong p256");
+    cases.push(reject_signature(
+        "p256-wrong-key",
+        &oidc.to_bytes(),
+        &ApprovalSignature::Classical(wrong_p),
+        None,
+    ));
+    let (_other_pk, other_sk) = fips204::ml_dsa_87::KG::keygen_from_seed(&[0x22u8; 32]);
+    let wrong_ml = other_sk
+        .try_sign_with_seed(&ml_sign_seed, &ml_payload, &[])
+        .expect("wrong ml");
+    cases.push(reject_signature(
+        "ml-dsa-87-wrong-key",
+        &ml.to_bytes(),
+        &ApprovalSignature::MlDsa87(wrong_ml.to_vec()),
+        None,
+    ));
     cases.push(reject_signature(
         "p256-der",
         &oidc.to_bytes(),
@@ -886,6 +963,7 @@ pub fn vector_document() -> String {
     out
 }
 
+#[cfg(test)]
 fn ok_case(name: &str, transcript: &[u8], sig: &ApprovalSignature) -> String {
     format!(
         "    {{\n      \"name\": \"{name}\",\n      \"transcript\": \"{}\",\n      \"payload\": \"{}\",\n      \"sig\": {{\n        \"alg\": \"{}\",\n        \"sig\": \"{}\"\n      }},\n      \"expect\": \"ok\"\n    }}",
@@ -896,6 +974,7 @@ fn ok_case(name: &str, transcript: &[u8], sig: &ApprovalSignature) -> String {
     )
 }
 
+#[cfg(test)]
 fn reject_transcript(name: &str, transcript: &[u8]) -> String {
     format!(
         "    {{\n      \"name\": \"{name}\",\n      \"transcript\": \"{}\",\n      \"expect\": \"reject\"\n    }}",
@@ -903,6 +982,7 @@ fn reject_transcript(name: &str, transcript: &[u8]) -> String {
     )
 }
 
+#[cfg(test)]
 fn reject_signature(
     name: &str,
     transcript: &[u8],
@@ -921,6 +1001,186 @@ fn reject_signature(
     )
 }
 
+#[cfg(test)]
+fn item_end(data: &[u8], pos: usize) -> usize {
+    let initial = data[pos];
+    let major = initial >> 5;
+    let info = initial & 0x1f;
+    assert!(info < 31, "definite item");
+    let width = match info {
+        0..=23 => 0,
+        24 => 1,
+        25 => 2,
+        26 => 4,
+        27 => 8,
+        _ => panic!("arg"),
+    };
+    let start = pos + 1;
+    let end = start + width;
+    let arg = if width == 0 {
+        u64::from(info)
+    } else {
+        data[start..end].iter().fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+    };
+    let mut next = end;
+    match major {
+        0 | 1 | 7 => {}
+        2 | 3 => next += arg as usize,
+        4 => {
+            for _ in 0..arg {
+                next = item_end(data, next);
+            }
+        }
+        5 => {
+            for _ in 0..(arg * 2) {
+                next = item_end(data, next);
+            }
+        }
+        6 => next = item_end(data, next),
+        _ => panic!("major"),
+    }
+    next
+}
+
+#[cfg(test)]
+fn map_pairs(data: &[u8]) -> Vec<(usize, usize)> {
+    let n = usize::from(data[0] & 0x1f);
+    let mut pos = 1;
+    let mut pairs = Vec::with_capacity(n);
+    for _ in 0..n {
+        let start = pos;
+        pos = item_end(data, pos);
+        pos = item_end(data, pos);
+        pairs.push((start, pos));
+    }
+    assert_eq!(pos, data.len());
+    pairs
+}
+
+#[cfg(test)]
+fn key_matches(data: &[u8], start: usize, name: &[u8]) -> bool {
+    let end = item_end(data, start);
+    let key = &data[start..end];
+    let len = key.len();
+    len == name.len() + 1 && key[0] == 0x60 + name.len() as u8 && &key[1..] == name
+}
+
+#[cfg(test)]
+fn value_span(data: &[u8], name: &[u8]) -> (usize, usize) {
+    for (start, end) in map_pairs(data) {
+        if key_matches(data, start, name) {
+            return (item_end(data, start), end);
+        }
+    }
+    panic!("missing key {}", String::from_utf8_lossy(name));
+}
+
+#[cfg(test)]
+fn widen_small_int(data: &[u8], name: &[u8]) -> Vec<u8> {
+    let (start, end) = value_span(data, name);
+    assert_eq!(end, start + 1);
+    assert!(data[start] < 24);
+    let mut out = Vec::with_capacity(data.len() + 1);
+    out.extend_from_slice(&data[..start]);
+    out.push(0x18);
+    out.push(data[start]);
+    out.extend_from_slice(&data[end..]);
+    out
+}
+
+#[cfg(test)]
+fn swap_first_pairs(data: &[u8]) -> Vec<u8> {
+    let pairs = map_pairs(data);
+    let (a0, a1) = pairs[0];
+    let (b0, b1) = pairs[1];
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(&data[..a0]);
+    out.extend_from_slice(&data[b0..b1]);
+    out.extend_from_slice(&data[a0..a1]);
+    out.extend_from_slice(&data[b1..]);
+    out
+}
+
+#[cfg(test)]
+fn duplicate_key(data: &[u8], name: &[u8]) -> Vec<u8> {
+    let pairs = map_pairs(data);
+    let (start, end) = pairs
+        .into_iter()
+        .find(|(start, _)| key_matches(data, *start, name))
+        .expect("pair");
+    let mut out = data.to_vec();
+    out[0] += 1;
+    out.extend_from_slice(&data[start..end]);
+    out
+}
+
+#[cfg(test)]
+fn indefinite_map(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 1);
+    out.push(0xbf);
+    out.extend_from_slice(&data[1..]);
+    out.push(0xff);
+    out
+}
+
+#[cfg(test)]
+fn encode_text(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() + 3);
+    if bytes.len() <= 23 {
+        out.push(0x60 + bytes.len() as u8);
+    } else if bytes.len() < 256 {
+        out.push(0x78);
+        out.push(bytes.len() as u8);
+    } else {
+        out.push(0x79);
+        out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(bytes);
+    out
+}
+
+#[cfg(test)]
+fn replace_text(data: &[u8], name: &[u8], text: &str) -> Vec<u8> {
+    let (start, end) = value_span(data, name);
+    let mut out = Vec::new();
+    out.extend_from_slice(&data[..start]);
+    out.extend_from_slice(&encode_text(text));
+    out.extend_from_slice(&data[end..]);
+    out
+}
+
+#[cfg(test)]
+fn wrap_key_value(data: &[u8]) -> Vec<u8> {
+    let (start, end) = value_span(data, b"key");
+    let mut out = Vec::new();
+    out.extend_from_slice(&data[..start]);
+    out.push(0x81);
+    out.push(0x81);
+    out.extend_from_slice(&data[start..end]);
+    out.extend_from_slice(&data[end..]);
+    out
+}
+
+#[cfg(test)]
+fn text_of_total_len(data: &[u8], total: usize) -> Vec<u8> {
+    let mut lo = 0usize;
+    let mut hi = total;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let got = replace_text(data, b"iss", &"i".repeat(mid));
+        if got.len() < total {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let got = replace_text(data, b"iss", &"i".repeat(lo));
+    assert_eq!(got.len(), total, "could not hit {total}");
+    got
+}
+
+#[cfg(test)]
 fn map_entry<'a>(m: &'a Map, name: &str) -> &'a CBOR {
     m.iter()
         .find(|(k, _)| k.as_text() == Some(name))
@@ -928,6 +1188,7 @@ fn map_entry<'a>(m: &'a Map, name: &str) -> &'a CBOR {
         .expect(name)
 }
 
+#[cfg(test)]
 fn map_with(canonical: &[u8], edit: impl FnOnce(&mut Map)) -> Vec<u8> {
     let cbor = CBOR::try_from_data(canonical).expect("canonical");
     let mut map = cbor.as_map().expect("map").clone();
@@ -935,6 +1196,7 @@ fn map_with(canonical: &[u8], edit: impl FnOnce(&mut Map)) -> Vec<u8> {
     CBOR::from(map).to_cbor_data()
 }
 
+#[cfg(test)]
 fn map_without(canonical: &[u8], drop_key: &str) -> Vec<u8> {
     map_with(canonical, |m| {
         let mut next = Map::new();
@@ -947,6 +1209,7 @@ fn map_without(canonical: &[u8], drop_key: &str) -> Vec<u8> {
     })
 }
 
+#[cfg(test)]
 fn key_len_case(canonical: &[u8], alg: &str, key: &[u8]) -> Vec<u8> {
     map_with(canonical, |m| {
         let mut key_map = Map::new();
@@ -956,6 +1219,7 @@ fn key_len_case(canonical: &[u8], alg: &str, key: &[u8]) -> Vec<u8> {
     })
 }
 
+#[cfg(test)]
 fn oidc_fields_cbor() -> CBOR {
     let mut map = Map::new();
     map.insert("client_id", "rp.example");
@@ -965,6 +1229,7 @@ fn oidc_fields_cbor() -> CBOR {
     CBOR::from(map)
 }
 
+#[cfg(test)]
 fn high_s(sig: &ApprovalSignature) -> ApprovalSignature {
     let ApprovalSignature::Classical(classical) = sig else {
         panic!("p256");
@@ -984,6 +1249,7 @@ fn high_s(sig: &ApprovalSignature) -> ApprovalSignature {
     })
 }
 
+#[cfg(test)]
 fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -994,6 +1260,7 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
+#[cfg(test)]
 fn rewrite_mode_remote(canonical: &[u8]) -> Vec<u8> {
     let cbor = CBOR::try_from_data(canonical).unwrap();
     let map = cbor.as_map().unwrap();
@@ -1147,5 +1414,111 @@ mod tests {
     fn nested_arrays_do_not_abort() {
         assert!(ApprovalTranscript::from_bytes(&vec![0x81; 10_000]).is_err());
         assert!(ApprovalTranscript::from_bytes(&vec![0x81; 8_000]).is_err());
+    }
+
+    #[test]
+    fn sign_refuses_a_transcript_its_decoder_rejects() {
+        let ed = SoftwareSigner::from_ed25519_seed([7u8; 32]);
+        let mut t = sample_transcript(ed.classical_public_key(), ApprovalUse::FirstPartySession);
+        t.expires_at = t.issued_at + 100_000;
+        assert!(sign_approval(&ed, &t).is_err());
+
+        use fips204::traits::{KeyGen as _, SerDes as _};
+        let (pk, _) = fips204::ml_dsa_87::KG::keygen_from_seed(&[11u8; 32]);
+        let (_, other) = fips204::ml_dsa_87::KG::keygen_from_seed(&[12u8; 32]);
+        let t = sample_approval(
+            ApprovalPublicKey::MlDsa87(pk.into_bytes()),
+            ApprovalUse::FirstPartySession,
+        );
+        assert!(sign_approval_ml_dsa87(&other, &t).is_err());
+    }
+
+    fn vector_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/standards/vectors/browser-approval-v1/browser-approval-v1.json")
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn sig_of(v: &serde_json::Value) -> ApprovalSignature {
+        let bytes = unhex(v["sig"].as_str().unwrap());
+        match v["alg"].as_str().unwrap() {
+            "ed25519" => ApprovalSignature::Classical(ClassicalSignature {
+                alg: ClassicalAlg::Ed25519,
+                bytes,
+            }),
+            "p256" => ApprovalSignature::Classical(ClassicalSignature {
+                alg: ClassicalAlg::P256,
+                bytes,
+            }),
+            "ml-dsa-87" => ApprovalSignature::MlDsa87(bytes),
+            other => panic!("alg {other}"),
+        }
+    }
+
+    #[test]
+    fn vectors_on_disk_match_the_generator() {
+        let generated = vector_document();
+        if std::env::var("IDENTIKEY_REGEN_VECTORS").is_ok() {
+            std::fs::write(vector_path(), &generated).expect("write vectors");
+        }
+        let on_disk = std::fs::read_to_string(vector_path()).expect("committed vector file");
+        assert_eq!(
+            on_disk, generated,
+            "regenerate the committed file from vector_document()"
+        );
+    }
+
+    #[test]
+    fn every_case_on_disk_loads() {
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(vector_path()).unwrap()).unwrap();
+        assert_eq!(file["format"], "identikey-browser-approval-v1");
+        let cases = file["cases"].as_array().unwrap();
+        assert!(cases.len() > 5);
+        for case in cases {
+            match case["expect"].as_str().unwrap() {
+                "ok" => {
+                    let transcript = unhex(case["transcript"].as_str().unwrap());
+                    let payload = unhex(case["payload"].as_str().unwrap());
+                    assert_eq!(approval_payload(&transcript), payload);
+                    let got = verify_approval(&transcript, &sig_of(&case["sig"]))
+                        .unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
+                    assert_eq!(got.to_bytes(), transcript);
+                    assert_eq!(transcript_bytes_from_payload(&payload).unwrap(), transcript);
+                }
+                "reject" => {
+                    let transcript = unhex(case["transcript"].as_str().unwrap());
+                    assert!(
+                        ApprovalTranscript::from_bytes(&transcript).is_err(),
+                        "{}",
+                        case["name"]
+                    );
+                }
+                "reject-payload" => {
+                    let payload = unhex(case["payload"].as_str().unwrap());
+                    assert!(transcript_bytes_from_payload(&payload).is_err());
+                }
+                "reject-signature" => {
+                    let transcript = unhex(case["transcript"].as_str().unwrap());
+                    assert!(
+                        verify_approval(&transcript, &sig_of(&case["sig"])).is_err(),
+                        "{}",
+                        case["name"]
+                    );
+                    if let Some(payload) = case["payload"].as_str() {
+                        let payload = unhex(payload);
+                        assert_ne!(approval_payload(&transcript), payload);
+                        assert!(transcript_bytes_from_payload(&payload).is_err());
+                    }
+                }
+                other => panic!("expect {other}"),
+            }
+        }
     }
 }

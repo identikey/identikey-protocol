@@ -31,14 +31,24 @@ issuer refuses a non-NFC `client_id`, `redirect_uri`, `scope`,
 `nonce`, or any other text it would copy into the transcript, with
 `400` `{ "error": "not-canonical" }`, and stores nothing. An empty
 `nonce` key is not the same as an absent one. The issuer stores those
-two differently. An empty `iss` does not decode as a match for any
-real issuer.
+two differently.
 
-A transcript is at most 8,192 bytes. Each text field (`iss`,
+A transcript is at most 16,384 bytes. Each text field (`iss`,
 `client_id`, `redirect_uri`, `code_challenge`, `scope`, `nonce`) is
-at most 2,048 UTF-8 bytes. Nesting deeper than the transcript map,
-one nested map (`key` or `oidc`), and a scalar is refused. The
-decoder checks the size and the depth before it calls `dcbor`.
+at most 2,048 UTF-8 bytes. Six fields of that length, a 2,592-byte
+ML-DSA-87 key, and the fixed fields fit inside 16,384. The issuer
+refuses a longer text when the request is created, with `400`
+`{ "error": "text-length" }`, and stores nothing, so an attachable
+request cannot produce an oversize transcript. Nesting deeper than
+the transcript map, one nested map (`key` or `oidc`), and a scalar
+is refused. The decoder checks the size and the depth before it
+calls `dcbor`. The vector `oidc-text-at-field-limit` is four 2,048-byte
+OIDC texts and is accepted. `iss-too-long` is a 2,049-byte `iss` inside
+the size limit. `oversize` is 16,385 bytes; reaching that length also
+makes `iss` longer than 2,048, because a transcript that obeys the text
+limits cannot. The size check is the one that runs.
+
+An empty `iss` decodes. It matches no issuer at the comparison.
 
 ```
 ApprovalTranscript := {
@@ -209,15 +219,20 @@ Errors are `{ "error": "<code>" }`. The app treats these codes:
 | `xid-mismatch` | 409 | The transcript `xid` is not the ticket's XID. | unchanged |
 | `not-attached` | 409 | Approve arrived before the request was attached. | unchanged |
 | `rate-limited` | 429 | The source is over the mint limit. | nothing stored |
-| `stale-state` | 409 | `ast` is not the issuer's accepted head, in either direction, or the issuer has no authority row for this XID. Same status, body shape, and timing class in both situations. | stays `attached` |
-| `busy` | 503 | The issuer could not take the authority lock. The client resends the same bytes, backs off, and stops at `exp`. | unchanged |
+| `stale-state` | 409 | `ast` is not the accepted head of an active identity. That includes an unknown XID, a conflicted or superseded identity, and a head that does not match. | stays `attached` |
+| `busy` | 503 | The issuer could not take the lock on the XID value. The lock is taken whether or not a row exists. The client resends the same bytes, backs off, and stops at `exp`. | unchanged |
 | `expired` | 409 | The issuer clock is past `exp`, or the ticket was not attached within 120 seconds. | `expired` |
-| `key-not-authorized` | 409 | The key is not an operational entry with `auth` in its window, or the identity is conflicted. | stays `attached` |
-| `bad-secret` | 401 | The app secret does not match. | unchanged |
-| `already-approved` | 409 | The request is `approved` and these transcript bytes are not the stored ones. | unchanged |
+| `key-not-authorized` | 409 | Returned only after `ast` has matched the head of an active identity, and the key is not an operational `auth` entry in its window. | stays `attached` |
+| `bad-secret` | 401 | The app secret, or an attach secret, does not match. An unknown `tkt` is the same answer. | unchanged |
+| `already-approved` | 409 | The request is `approved` or `completed` and these transcript bytes are not the stored ones. | unchanged |
+| `failed` | 409 | Approve retried after the request became `failed`. The app reads the ticket. | unchanged |
+| `denied` | 409 | Approve retried after the request became `denied`. The app reads the ticket. | unchanged |
 | `terminal` | 409 | Deny arrived for a terminal ticket or a terminal request. | unchanged |
 | `already-completed` | 409 | `complete` arrived for a request that is already `completed`. | unchanged |
 | `not-canonical` | 400 | A text the issuer would copy is not NFC. | nothing stored |
+| `text-length` | 400 | A text the issuer would copy is longer than 2,048 bytes. | nothing stored |
+| `malformed` | 400 | The JSON body does not parse, or a base64url field is not valid base64url or has the wrong length. | unchanged |
+| `authority-changed` | 409 | `complete` found the key no longer authorized under the head as it is now. | request `failed` |
 
 Only `mismatch` counts toward the three. `bad-transcript`,
 `bad-signature`, `xid-mismatch`, `not-attached`, `rate-limited`,
@@ -244,8 +259,10 @@ knows. The mint body does not say whether an authority row exists.
 ```
 
 `xid` is the 32-byte XID in base58btc, the text form in
-[`encoding-conventions.md`](encoding-conventions.md). `mode` other
-than `local` is `400` `{ "error": "mode" }` and stores nothing.
+[`encoding-conventions.md`](encoding-conventions.md). A malformed
+`xid` is `400` `{ "error": "malformed" }` and stores nothing. `mode`
+other than `local` is `400` `{ "error": "mode" }` and stores nothing.
+Malformed JSON or base64url on any app call is `malformed`.
 
 `201`, with `Cache-Control: no-store`:
 
@@ -270,13 +287,19 @@ and request state are separate fields.
 }
 ```
 
-`request_state` is null before a request is attached. Once a request
-is or has been attached, the body also carries the issuer's fields,
-not including `xid`, `ast`, or `key`:
+Before a request is attached, `exp` is the ticket's mint expiry
+(mint time plus 120 seconds) and `request_state` is null. Once a
+request is or has been attached, `exp` is the transcript `exp` and
+the body also carries the issuer's fields, not including `xid`,
+`ast`, or `key`:
 
 ```
-"iss", "purpose", "mode", "req", "srv", "tkt", "bind", "iat", "oidc"
+"iss", "purpose", "mode", "req", "srv", "tkt", "bind", "iat", "exp", "oidc"
 ```
+
+The app builds the transcript from these fields. It does not reuse
+the mint response's `exp`. An unknown `tkt` and a wrong app secret
+are both `401` `{ "error": "bad-secret" }`.
 
 `oidc` is present only for `oidc-authorization`. `nonce` and
 `rp_state` are present only when the request has them. `rp_state` is
@@ -307,21 +330,25 @@ Approve is idempotent for one request and one transcript. A lost
 response is retried by sending the same transcript bytes again. A
 Secure Enclave P-256 signature is randomized, so the idempotency key
 is the request and the transcript bytes, not the signature bytes.
-The same transcript after `approved` returns `200`
-`{ "state": "approved" }` and writes nothing more. Any other
-transcript after `approved` returns `already-approved` and changes
-nothing. The app keeps the signed body and resends the transcript
-byte for byte.
+The same stored transcript returns `200` `{ "state": "approved" }`
+while the request is `approved` or `completed`, and writes nothing
+more. Any other transcript in those states returns `already-approved`
+and changes nothing. A retry while the request is `failed` returns
+`failed`. A retry while it is `denied` returns `denied`. The app
+then reads the ticket for the outcome. The app keeps the signed body
+and resends the transcript byte for byte.
 
 `POST /native-approval/deny`
 
 Bearer secret. `{ "tkt": "<b64url>" }`.
 
-`200` `{ "state": "denied" }` when the request is non-terminal,
-including `approved`. The request becomes `denied` and the ticket
-becomes `cancelled`. Deny on a terminal ticket, or on a request that
-is already `denied`, `cancelled`, `expired`, `failed`, or
-`completed`, returns `terminal` and changes nothing.
+`200` `{ "state": "denied" }` when the ticket is `minted` or
+`claimed`, and when the request is non-terminal, including
+`approved`. The ticket becomes `cancelled`. A request that was
+attached becomes `denied`. Deny before attach has no request to
+change. Deny on a terminal ticket, or on a request that is already
+`denied`, `cancelled`, `expired`, `failed`, or `completed`, returns
+`terminal` and changes nothing. An unknown `tkt` is `bad-secret`.
 
 ### 5.2 Browser calls
 
@@ -344,18 +371,23 @@ browser's `POST /native-approval/requests` creates a first-party
 request and nothing else. There is no call that lists this browser's
 pending requests. The page keeps `req`.
 
-Claim binds the ticket to the binding cookie. Claim sets that cookie
-when the browser does not already have one, and stores SHA-256 of the
-cookie as the ticket's claim binding. A second claim cancels the
-ticket and any request attached to it.
+Claim checks the attach secret first. A wrong secret, or a secret
+that is not 32 bytes, returns `bad-secret` and changes nothing.
+Claim then binds the ticket to the binding cookie. It sets that
+cookie when the browser does not already have one, and stores
+SHA-256 of the cookie as the ticket's claim binding. A second claim,
+including a retry from the same browser, cancels the ticket and any
+request attached to it. That is deliberate.
 
-Attach checks three things, in order. SHA-256 of `attach_secret`
-equals the hash stored at mint. SHA-256 of the caller's binding
-cookie equals the cookie that claimed the ticket. That same hash
-equals the request's `bind`. If any check fails, the issuer cancels
-the ticket and any attached request and returns `cancelled`. A
-passing attach moves the request to `attached` and the ticket to
-`attached`.
+Attach checks the secret first. A wrong attach secret returns
+`bad-secret` and changes nothing. `tkt` alone cannot cancel a ticket.
+When the secret is right and the cookie is not the one that claimed
+the ticket, or that hash is not the request's `bind`, the issuer
+cancels the ticket and any attached request and returns `cancelled`.
+A request attaches once. A second attach of a request that is already
+attached cancels that request and does not move it to another ticket.
+A passing first attach moves the request to `attached` and the ticket
+to `attached`.
 
 `complete` runs only from `approved`, only with the cookie whose
 SHA-256 is `bind`, and at most once. A second complete returns
@@ -375,19 +407,25 @@ ticket:   minted -> claimed -> attached -> used
 No arrow goes backward. Each arrow is a conditional update on the
 prior state.
 
-Approve, in one transaction: the request and ticket are `attached`
-(or the request is already `approved` for this same transcript), the
-clock is at or before `exp`, the transcript decodes, the fixed fields
-match, `mode` is `local`, `xid` is the ticket's XID, `ast` equals the
-accepted head or the response is `stale-state`, the key is an
-operational entry with `auth` inside its window by exact `alg` and
-exact bytes, and the signature verifies. Then the row is `approved`.
-A missing authority row is `stale-state`, not a distinct code.
+Approve, in one transaction: the request is `attached`, or it is
+`approved` or `completed` for this same transcript. The clock is at
+or before `exp`, the transcript decodes, the fixed fields match,
+`mode` is `local`, and `xid` is the ticket's XID. The issuer takes a
+lock on that XID value whether or not a row exists. `key-not-authorized`
+is returned only after `ast` has matched the accepted head of an
+active identity and the key is not an operational `auth` entry.
+Anything else about the authority, including no row, a conflict, or
+a different head, is `stale-state`. The signature is checked after
+that. Then a new approval sets the row to `approved`.
 
 Complete, in one transaction: the request is `approved`, the cookie
 matches `bind`, the clock is in window, and the key is still
 authorized under the head as it is now. A newer head is fine when the
-key is still listed. Otherwise the request becomes `failed`.
+key is still listed. Otherwise `complete` returns `authority-changed` and the request
+becomes `failed`. `request_state` `failed` has that one cause.
+Browser `cancel` sets the request to `cancelled` and the ticket to
+`cancelled`. Request expiry sets the request and the ticket to
+`expired`.
 `completed` means the request was consumed. It does not mean a
 session or a code exists. The issuer does not mint a second time.
 
@@ -397,15 +435,16 @@ stored. Those tickets expire.
 ## 7. Vectors
 
 [`vectors/browser-approval-v1/browser-approval-v1.json`](vectors/browser-approval-v1/browser-approval-v1.json)
-is generated from two BLAKE3 `derive_key` seeds, context `vector`:
+is generated from two BLAKE3 `derive_key` calls. The context string
+is `identikey-browser-approval-v1 ed25519` or `identikey-browser-approval-v1 p256`,
+and the key material is `vector`:
 
 - label `identikey-browser-approval-v1 ed25519`
 - label `identikey-browser-approval-v1 p256`
 
 The P-256 signature is plain RFC 6979 from
-`p256::ecdsa::SigningKey::sign` (`ecdsa` 0.16 mixes 32 bytes of that
-stream in as additional data), then low-S normalized. There is no
-separate nonce seed. ML-DSA-87 is `keygen_from_seed` of 32 bytes of
+`p256::ecdsa::SigningKey::sign`, additional data empty, then low-S
+normalized. There is no separate nonce seed. ML-DSA-87 is `keygen_from_seed` of 32 bytes of
 `0x87` and `try_sign_with_seed` of 32 bytes of `0x5a`. The file holds
 the first-party Ed25519 approval, two OIDC P-256 approvals (one
 without `nonce` and `rp_state`), the 300-second window, an ML-DSA-87
@@ -443,17 +482,20 @@ implementations have to share.
    the exception). Mismatch 3 returns `cancelled` and cancels the
    ticket and any attached request, so the response that causes the
    terminal state is the one that names it.
-6. **An unknown XID is `stale-state`.** The design says an unknown XID
-   is refused and does not say the row is cancelled. `stale-state`
-   leaves the request `attached`. An unauthenticated approve cannot
-   be told whether the XID exists, so an unknown XID uses that same
-   status, body, and timing class. `key-not-authorized` is the
-   distinct code for a known authority that does not permit the key,
-   and it also leaves the request `attached`. There is no
-   `unknown-xid` on the wire.
-7. **The authority lock wait is not a wire fact.** The design requires
-   a lock and a response the app can retry. `busy` is that response.
-   How long an implementation waits is its own budget. The client
+6. **A caller who does not know the current head digest cannot learn
+   from approve whether the XID exists.** History is public
+   verification data, and quf.7 publishes it to independent hosts, so
+   a caller who presents the true head digest already knows the
+   identity exists. `key-not-authorized` is returned only after `ast`
+   matches that head on an active identity. That is the contract's
+   RELAY-9 answer. Every other authority outcome, including an unknown
+   XID and a conflicted identity, is `stale-state` and leaves the
+   request `attached`. There is no `unknown-xid` on the wire. This
+   does not claim that a caller who already holds the head learns
+   nothing.
+7. **The authority lock is on the XID value, whether or not a row
+   exists.** `busy` does not depend on a row. How long an
+   implementation waits is its own budget, not a wire fact. The client
    resends the same bytes, backs off, and stops at `exp`.
 8. **An ML-DSA-87 operational key produces one ML-DSA-87 signature.**
    SIG-1 was read, in an earlier draft of this file, as "Ed25519 and
