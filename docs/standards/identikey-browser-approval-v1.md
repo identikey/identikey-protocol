@@ -19,8 +19,8 @@ A transcript is one dCBOR value, encoded and decoded with the
 `dcbor` crate, the same verifiable structure as a group record and a
 Dreamball envelope. A verifier accepts the bytes only when `dcbor`
 decodes them and re-encoding that value is the same bytes. Unknown
-keys are refused. The decoder reads `v` before any other field, so a
-later version is a version error. `exp - iat` is at most 300. `exp`
+keys are refused. A `v` other than 1 is a version error. `exp - iat`
+is at most 300. `exp`
 is greater than or equal to `iat`. `iat` and `exp` are at most
 2^53 − 1, so they survive a JSON number. The determinism rules are
 [`dcbor-determinism.md`](dcbor-determinism.md).
@@ -41,12 +41,11 @@ refuses a longer text when the request is created, with `400`
 `{ "error": "text-length" }`, and stores nothing, so an attachable
 request cannot produce an oversize transcript. Nesting deeper than
 the transcript map, one nested map (`key` or `oidc`), and a scalar
-is refused. The decoder checks the size and the depth before it
-calls `dcbor`. The vector `oidc-text-at-field-limit` is four 2,048-byte
+is refused. The vector `oidc-text-at-field-limit` is four 2,048-byte
 OIDC texts and is accepted. `iss-too-long` is a 2,049-byte `iss` inside
 the size limit. `oversize` is 16,385 bytes; reaching that length also
 makes `iss` longer than 2,048, because a transcript that obeys the text
-limits cannot. The size check is the one that runs.
+limits cannot.
 
 An empty `iss` decodes. It matches no issuer at the comparison.
 
@@ -219,14 +218,14 @@ Errors are `{ "error": "<code>" }`. The app treats these codes:
 | `xid-mismatch` | 409 | The transcript `xid` is not the ticket's XID. | unchanged |
 | `not-attached` | 409 | Approve arrived before the request was attached. | unchanged |
 | `rate-limited` | 429 | The source is over the mint limit. | nothing stored |
-| `stale-state` | 409 | `ast` is not the accepted head of an active identity. That includes an unknown XID, a conflicted or superseded identity, and a head that does not match. | stays `attached` |
+| `stale-state` | 409 | `ast` is not the accepted head of an active identity. An unknown XID, an active identity with a different head, a conflicted identity, and a superseded identity all answer this, in the same timing class. | stays `attached` |
 | `busy` | 503 | The issuer could not take the lock on the XID value. The lock is taken whether or not a row exists. The client resends the same bytes, backs off, and stops at `exp`. | unchanged |
 | `expired` | 409 | The issuer clock is past `exp`, or the ticket was not attached within 120 seconds. | `expired` |
 | `key-not-authorized` | 409 | Returned only after `ast` has matched the head of an active identity, and the key is not an operational `auth` entry in its window. | stays `attached` |
 | `bad-secret` | 401 | The app secret, or an attach secret, does not match. An unknown `tkt` is the same answer. | unchanged |
 | `already-approved` | 409 | The request is `approved` or `completed` and these transcript bytes are not the stored ones. | unchanged |
 | `failed` | 409 | Approve retried after the request became `failed`. The app reads the ticket. | unchanged |
-| `denied` | 409 | Approve retried after the request became `denied`. The app reads the ticket. | unchanged |
+| `denied` | 409 | Approve retried after the app denied the request. This is the answer even when the ticket is already `cancelled`. The app reads the ticket. | unchanged |
 | `terminal` | 409 | Deny arrived for a terminal ticket or a terminal request. | unchanged |
 | `already-completed` | 409 | `complete` arrived for a request that is already `completed`. | unchanged |
 | `not-canonical` | 400 | A text the issuer would copy is not NFC. | nothing stored |
@@ -332,7 +331,10 @@ Secure Enclave P-256 signature is randomized, so the idempotency key
 is the request and the transcript bytes, not the signature bytes.
 The same stored transcript returns `200` `{ "state": "approved" }`
 while the request is `approved` or `completed`, and writes nothing
-more. Any other transcript in those states returns `already-approved`
+more. That `200` is the answer for a `completed` request even when
+the issuer clock is past `exp`. The request does not become
+`expired` after it is `completed`. Any other transcript in those
+states returns `already-approved`
 and changes nothing. A retry while the request is `failed` returns
 `failed`. A retry while it is `denied` returns `denied`. The app
 then reads the ticket for the outcome. The app keeps the signed body
@@ -361,7 +363,7 @@ attach secret, once, in the body.
 | `POST /native-approval/requests` | `{ "purpose": "first-party-session" }` only. Any OIDC field is `400` `{ "error": "purpose" }` and stores nothing. | `200` `{ "req": "<b64url>" }` and sets the cookie when it is absent |
 | `POST /native-approval/claim` | `{ "tkt": "<b64url>", "attach_secret": "<b64url>" }` | `200` `{ "state": "claimed", "xid": "<base58btc>" }` |
 | `POST /native-approval/attach` | `{ "tkt": "<b64url>", "req": "<b64url>", "attach_secret": "<b64url>" }` | `200` `{ "state": "attached" }` |
-| `GET /native-approval/status?req=<b64url>` | cookie | `200` `{ "state": "<request state>" }` |
+| `POST /native-approval/status` | `{ "req": "<b64url>" }` and the binding cookie. `req` is not a query parameter. | `200` `{ "state": "<request state>" }` |
 | `POST /native-approval/cancel` | `{ "req": "<b64url>" }` | `200` `{ "state": "cancelled" }` |
 | `POST /native-approval/complete` | `{ "req": "<b64url>" }` | `200` only after the session or the code has been issued |
 
@@ -385,9 +387,14 @@ When the secret is right and the cookie is not the one that claimed
 the ticket, or that hash is not the request's `bind`, the issuer
 cancels the ticket and any attached request and returns `cancelled`.
 A request attaches once. A second attach of a request that is already
-attached cancels that request and does not move it to another ticket.
+attached cancels that request and leaves the ticket `attached`. It
+does not move the request to another ticket.
 A passing first attach moves the request to `attached` and the ticket
 to `attached`.
+
+`status` and `cancel` require the binding cookie, and SHA-256 of that
+cookie must equal the request's `bind`. A missing cookie or a
+different one does not read or change the row.
 
 `complete` runs only from `approved`, only with the cookie whose
 SHA-256 is `bind`, and at most once. A second complete returns
@@ -421,8 +428,9 @@ that. Then a new approval sets the row to `approved`.
 Complete, in one transaction: the request is `approved`, the cookie
 matches `bind`, the clock is in window, and the key is still
 authorized under the head as it is now. A newer head is fine when the
-key is still listed. Otherwise `complete` returns `authority-changed` and the request
-becomes `failed`. `request_state` `failed` has that one cause.
+key is still listed. Otherwise `complete` returns `authority-changed`,
+the request becomes `failed`, and the ticket becomes `cancelled`.
+`request_state` `failed` has that one cause.
 Browser `cancel` sets the request to `cancelled` and the ticket to
 `cancelled`. Request expiry sets the request and the ticket to
 `expired`.
@@ -496,7 +504,9 @@ implementations have to share.
 7. **The authority lock is on the XID value, whether or not a row
    exists.** `busy` does not depend on a row. How long an
    implementation waits is its own budget, not a wire fact. The client
-   resends the same bytes, backs off, and stops at `exp`.
+   resends the same bytes, backs off, and stops at `exp`. Lock
+   contention (`busy`, or a slow answer the caller did not cause) is
+   not covered by the non-disclosure claim in decision 6.
 8. **An ML-DSA-87 operational key produces one ML-DSA-87 signature.**
    SIG-1 was read, in an earlier draft of this file, as "Ed25519 and
    P-256 only." That reading is rejected. The native identity's

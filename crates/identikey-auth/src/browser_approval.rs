@@ -1108,9 +1108,11 @@ fn duplicate_key(data: &[u8], name: &[u8]) -> Vec<u8> {
         .into_iter()
         .find(|(start, _)| key_matches(data, *start, name))
         .expect("pair");
-    let mut out = data.to_vec();
-    out[0] += 1;
+    let mut out = Vec::with_capacity(data.len() + (end - start));
+    out.extend_from_slice(&data[..end]);
     out.extend_from_slice(&data[start..end]);
+    out.extend_from_slice(&data[end..]);
+    out[0] += 1;
     out
 }
 
