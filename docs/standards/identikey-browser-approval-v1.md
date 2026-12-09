@@ -212,25 +212,26 @@ Errors are `{ "error": "<code>" }`. The app treats these codes:
 | `error` | HTTP | Meaning | Row |
 |---|---|---|---|
 | `mismatch` | 409 | A transcript field the issuer fixed does not match the stored request. The first and the second leave the request and ticket states as they are and increment a counter. | unchanged |
-| `cancelled` | 409 | This submission is the third mismatch on that ticket, or the ticket or the request is already `cancelled`. The third mismatch cancels the ticket and any attached request. | `cancelled` |
+| `cancelled` | 409 | This submission is the third mismatch on that ticket, or the eighth counted approve on it, or the ticket or the request is already `cancelled`. The third mismatch and the eighth counted approve cancel the ticket and any attached request. | `cancelled` |
 | `bad-transcript` | 400 | The transcript bytes do not decode: size, depth, canonical form, NFC, unknown key, window, or key encoding. | unchanged |
 | `bad-signature` | 409 | The signature does not verify, including a high-S P-256 signature or a signature for another purpose. | unchanged |
 | `xid-mismatch` | 409 | The transcript `xid` is not the ticket's XID. | unchanged |
-| `not-attached` | 409 | Approve arrived before the request was attached. | unchanged |
+| `not-attached` | 409 | Approve arrived before the request was attached, or `complete` arrived for a request that is `created`. | unchanged |
 | `rate-limited` | 429 | The source is over the mint limit. | nothing stored |
 | `stale-state` | 409 | `ast` is not the accepted head of an active identity. An unknown XID, an active identity with a different head, a conflicted identity, and a superseded identity all answer this, in the same timing class. | stays `attached` |
 | `busy` | 503 | The issuer could not take the lock on the XID value. The lock is taken whether or not a row exists. The client resends the same bytes, backs off, and stops at `exp`. | unchanged |
-| `expired` | 409 | The issuer clock is past `exp`, or the ticket was not attached within 120 seconds. | `expired` |
+| `expired` | 409 | The issuer clock is past `exp`, or the ticket was not attached within 120 seconds. Also the answer when `attach` names a `req` this browser cannot attach; that case changes nothing. | `expired`, or unchanged on `attach` |
 | `key-not-authorized` | 409 | Returned only after `ast` has matched the head of an active identity, and the key is not an operational `auth` entry in its window. | stays `attached` |
-| `bad-secret` | 401 | The app secret, or an attach secret, does not match. An unknown `tkt` is the same answer. | unchanged |
+| `bad-secret` | 401 | The app secret, or an attach secret, does not match. An unknown `tkt` is the same answer. On `status`, `cancel`, and `complete`: the cookie is missing, is not the request's `bind`, or the issuer does not hold `req`. | unchanged |
 | `already-approved` | 409 | The request is `approved` or `completed` and these transcript bytes are not the stored ones. | unchanged |
 | `failed` | 409 | Approve retried after the request became `failed`. The app reads the ticket. | unchanged |
 | `denied` | 409 | Approve retried after the app denied the request. This is the answer even when the ticket is already `cancelled`. The app reads the ticket. | unchanged |
-| `terminal` | 409 | Deny arrived for a terminal ticket or a terminal request. | unchanged |
+| `terminal` | 409 | Deny, or a browser `cancel`, arrived for a terminal ticket or a terminal request. | unchanged |
+| `cross-site` | 403 | A browser call without `Sec-Fetch-Site: same-origin` and without an `Origin` equal to the issuer. | not read |
 | `already-completed` | 409 | `complete` arrived for a request that is already `completed`. | unchanged |
 | `not-canonical` | 400 | A text the issuer would copy is not NFC. | nothing stored |
 | `text-length` | 400 | A text the issuer would copy is longer than 2,048 bytes. | nothing stored |
-| `malformed` | 400 | The JSON body does not parse, or a base64url field is not valid base64url or has the wrong length. | unchanged |
+| `malformed` | 400 | The JSON body does not parse, or a base64url field, including the bearer value, is not valid base64url or has the wrong length. | unchanged |
 | `authority-changed` | 409 | `complete` found the key no longer authorized under the head as it is now. | request `failed` |
 | `not-approved` | 409 | `complete` arrived for a request that is `attached` and not yet approved. | unchanged |
 | `start-again` | 409 | `complete` committed `completed` and the session or the code could not be issued. Nothing is issued later. The page offers a new sign-in. | stays `completed` |
@@ -239,6 +240,14 @@ Only `mismatch` counts toward the three. `bad-transcript`,
 `bad-signature`, `xid-mismatch`, `not-attached`, `rate-limited`,
 `stale-state`, `busy`, `expired`, `key-not-authorized`, and
 `bad-secret` do not.
+
+A separate limit stops unlimited approve attempts on one ticket. It
+is counted only after the app secret has matched, so a caller who
+knows `tkt` alone cannot spend it. `stale-state`, `bad-signature`,
+`bad-transcript`, `xid-mismatch`, and `key-not-authorized` count.
+`busy`, `not-attached`, and a resend of the stored transcript do not.
+The eighth counted answer is `cancelled`, and it cancels the ticket
+and any attached request together.
 
 `stale-state` covers both directions. The app's head may be behind
 the issuer's, or ahead of the head the issuer has accepted. The app
@@ -367,15 +376,37 @@ attach secret, once, in the body.
 | `POST /native-approval/attach` | `{ "tkt": "<b64url>", "req": "<b64url>", "attach_secret": "<b64url>" }` | `200` `{ "state": "attached" }` |
 | `POST /native-approval/status` | `{ "req": "<b64url>" }` and the binding cookie. `req` is not a query parameter. | `200` `{ "state": "<request state>" }` |
 | `POST /native-approval/cancel` | `{ "req": "<b64url>" }` | `200` `{ "state": "cancelled" }` |
-| `POST /native-approval/complete` | `{ "req": "<b64url>" }` | `200` only after the session or the code has been issued |
+| `POST /native-approval/complete` | `{ "req": "<b64url>" }` | `200` only after the session or the code has been issued: `{ "state": "completed", "session": true }` for a first-party request, `{ "state": "completed", "redirect": "<url>" }` for an OIDC request |
+| `POST /native-approval/park` | the form the issuer's sign-in page posts: the `/authorize` query, unchanged | the waiting page, HTML, and sets the cookie when it is absent |
 
-OIDC requests are created only by `/authorize`, after that route has
-validated the client, the redirect URI, the scope, and PKCE. The
-browser's `POST /native-approval/requests` creates a first-party
-request and nothing else. There is no call that lists this browser's
+Every call in this table except the `GET` page is refused with `403`
+`{ "error": "cross-site" }` unless `Sec-Fetch-Site` is `same-origin`
+or `Origin` is the issuer. A call with neither header is refused.
+The check runs before any row is read.
+
+An OIDC request is created only by `park`. The person reaches it from
+the issuer's sign-in page, which `/authorize` shows after it has
+validated the client, the redirect URI, the scope, and PKCE. `park`
+validates the same query again and stores the validated values, not
+the posted text. It is a `POST` so that a link, an image, or another
+site's page cannot create a request. `/authorize` alone creates no
+row. The browser's `POST /native-approval/requests` creates a
+first-party request and nothing else. A source over the limit on
+unexpired `created` requests gets `rate-limited`. A store error is
+`503`, not `rate-limited`. There is no call that lists this browser's
 pending requests. The page keeps `req` in storage scoped to the issuer
 origin, and the attach tab reads it from there. The issuer is not
-asked which requests a browser has.
+asked which requests a browser has. The page removes `req` from that
+storage when the request completes, when the person cancels, and when
+`status` answers a terminal state or `bad-secret`. Before the attach
+page offers a stored `req`, it reads `status` and offers it only when
+the state is `created`.
+
+The attach page shows the ticket's declared identity, from the claim
+response, and which sign-in will be attached (for an OIDC request,
+the client), before the click. The page that created or parked a
+request polls `status` and calls `complete`. For a first-party request
+that is the attach page itself.
 
 Claim checks the attach secret first. A wrong secret, or a secret
 that is not 32 bytes, returns `bad-secret` and changes nothing.
@@ -388,17 +419,27 @@ request attached to it. That is deliberate.
 Attach checks the secret first. A wrong attach secret returns
 `bad-secret` and changes nothing. `tkt` alone cannot cancel a ticket.
 When the secret is right and the cookie is not the one that claimed
-the ticket, or that hash is not the request's `bind`, the issuer
-cancels the ticket and any attached request and returns `cancelled`.
-A request attaches once. A second attach of a request that is already
-attached cancels that request and leaves the ticket `attached`. It
-does not move the request to another ticket.
+the ticket, the issuer cancels the ticket and any attached request
+and returns `cancelled`. With the claiming cookie, a `req` that this
+browser cannot attach returns `expired` and changes nothing: one the
+issuer does not hold, one whose `bind` is not this cookie's hash, one
+past its own `exp`, or one already in a terminal state. A browser
+whose cookie was replaced after an earlier sign-in therefore cannot
+kill a new ticket with an old `req`.
+A request attaches once. A repeat of the same attach, with the same
+ticket, request, secret, and cookie, returns `200` `attached` and
+changes nothing, so a second click is harmless. An attach of an
+attached request to a different ticket cancels that request and the
+ticket it was attached to, and attaches nothing. The app then reads
+`cancelled` for that ticket.
 A passing first attach moves the request to `attached` and the ticket
-to `attached`.
+to `attached`. It sets `exp` to 300 seconds from now, and no later
+than 600 seconds after the request was created.
 
 `status` and `cancel` require the binding cookie, and SHA-256 of that
 cookie must equal the request's `bind`. A missing cookie or a
-different one does not read or change the row.
+different one does not read or change the row. `cancel` on a request
+that is already terminal returns `terminal` and changes nothing.
 
 `complete` runs only from `approved`, only with the cookie whose
 SHA-256 is `bind`, and at most once. A second complete returns
@@ -417,10 +458,7 @@ or `failed` for those states.
 
 A `req` that the issuer does not hold, on `status`, `cancel`, or
 `complete`, is the same answer as a missing or different cookie:
-`bad-secret`. On `attach`, after the secret and the claiming cookie
-have passed, a `req` the issuer does not hold returns `expired` and
-changes nothing, so a stale `req` kept by the page does not cancel
-the ticket.
+`bad-secret`.
 
 ## 6. States
 
