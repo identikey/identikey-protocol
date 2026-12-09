@@ -56,8 +56,9 @@ pub mod verify;
 
 pub use algorithm::{ClassicalAlg, PqAlg};
 pub use browser_approval::{
-    approval_payload, sign_approval, transcript_bytes_from_payload, verify_approval,
-    ApprovalTranscript, ApprovalUse, OidcFields, PURPOSE_BROWSER_APPROVAL,
+    approval_payload, sign_approval, sign_approval_ml_dsa87, transcript_bytes_from_payload,
+    verify_approval, ApprovalPublicKey, ApprovalSignature, ApprovalTranscript, ApprovalUse,
+    OidcFields, PURPOSE_BROWSER_APPROVAL, ML_DSA_87_PK, ML_DSA_87_SIG,
 };
 pub use attestation::{attest_node_id, verify_node_attestation, NodeAttestation};
 pub use challenge::{signing_payload, Challenge, Response, VERSION};

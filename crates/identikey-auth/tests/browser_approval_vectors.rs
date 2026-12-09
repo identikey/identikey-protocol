@@ -11,7 +11,7 @@ use identikey_auth::browser_approval::{
     ApprovalTranscript,
 };
 use identikey_auth::key::ClassicalSignature;
-use identikey_auth::ClassicalAlg;
+use identikey_auth::{ApprovalSignature, ClassicalAlg};
 
 fn path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -25,15 +25,19 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-fn sig_of(v: &serde_json::Value) -> ClassicalSignature {
-    let alg = match v["alg"].as_str().unwrap() {
-        "ed25519" => ClassicalAlg::Ed25519,
-        "p256" => ClassicalAlg::P256,
+fn sig_of(v: &serde_json::Value) -> ApprovalSignature {
+    let bytes = unhex(v["sig"].as_str().unwrap());
+    match v["alg"].as_str().unwrap() {
+        "ed25519" => ApprovalSignature::Classical(ClassicalSignature {
+            alg: ClassicalAlg::Ed25519,
+            bytes,
+        }),
+        "p256" => ApprovalSignature::Classical(ClassicalSignature {
+            alg: ClassicalAlg::P256,
+            bytes,
+        }),
+        "ml-dsa-87" => ApprovalSignature::MlDsa87(bytes),
         other => panic!("alg {other}"),
-    };
-    ClassicalSignature {
-        alg,
-        bytes: unhex(v["sig"].as_str().unwrap()),
     }
 }
 

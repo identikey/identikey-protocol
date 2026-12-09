@@ -6,7 +6,9 @@
 use crate::cbor::{map, Value};
 use crate::challenge::CONTEXT;
 use crate::error::{AuthError, Result};
-use crate::key::{ClassicalPublicKey, ClassicalSignature};
+use crate::algorithm::PqAlg;
+use crate::key::{ClassicalPublicKey, ClassicalSignature, PqPublicKey, PqSignature};
+use crate::signer::verify_pq;
 use crate::signer::{verify_classical, Signer, SoftwareSigner};
 
 pub const PURPOSE_BROWSER_APPROVAL: &str = "browser-approval";
@@ -48,7 +50,90 @@ pub struct ApprovalTranscript {
     pub expires_at: u64,
     pub xid: [u8; 32],
     pub authority_state: [u8; 32],
-    pub key: ClassicalPublicKey,
+    pub key: ApprovalPublicKey,
+}
+
+/// The one operational key that signs. ML-DSA-44 and ML-DSA-65 are not
+/// approval algorithms. ML-DSA-87 is the native-identity parameter set:
+/// a 2,592-byte key and a 4,627-byte signature, FIPS 204 pure, empty context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApprovalPublicKey {
+    Classical(ClassicalPublicKey),
+    MlDsa87([u8; ML_DSA_87_PK]),
+}
+
+pub const ML_DSA_87_PK: usize = 2592;
+pub const ML_DSA_87_SIG: usize = 4627;
+
+/// One signature. The algorithm is the transcript key's algorithm.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApprovalSignature {
+    Classical(ClassicalSignature),
+    MlDsa87(Vec<u8>),
+}
+
+impl ApprovalPublicKey {
+    pub fn alg_tag(&self) -> &'static str {
+        match self {
+            Self::Classical(key) => key.alg.tag(),
+            Self::MlDsa87(_) => "ml-dsa-87",
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Classical(key) => &key.bytes,
+            Self::MlDsa87(key) => key,
+        }
+    }
+
+    pub fn classical(&self) -> Option<&ClassicalPublicKey> {
+        match self {
+            Self::Classical(key) => Some(key),
+            Self::MlDsa87(_) => None,
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Classical(key) => key.to_value(),
+            Self::MlDsa87(key) => map(vec![
+                ("alg", Value::Text("ml-dsa-87".into())),
+                ("key", Value::Bytes(key.to_vec())),
+            ]),
+        }
+    }
+
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let alg = v.get("alg")?.as_text()?;
+        match alg {
+            "ed25519" | "p256" => Ok(Self::Classical(ClassicalPublicKey::from_value(v)?)),
+            "ml-dsa-87" => {
+                let bytes = v.get("key")?.as_bytes()?;
+                let key: [u8; ML_DSA_87_PK] = bytes
+                    .try_into()
+                    .map_err(|_| AuthError::BrowserApproval("ml-dsa-87-key"))?;
+                Ok(Self::MlDsa87(key))
+            }
+            _ => Err(AuthError::BrowserApproval("key-alg")),
+        }
+    }
+}
+
+impl ApprovalSignature {
+    pub fn alg_tag(&self) -> &'static str {
+        match self {
+            Self::Classical(sig) => sig.alg.tag(),
+            Self::MlDsa87(_) => "ml-dsa-87",
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Classical(sig) => &sig.bytes,
+            Self::MlDsa87(sig) => sig,
+        }
+    }
 }
 
 impl ApprovalTranscript {
@@ -136,7 +221,7 @@ impl ApprovalTranscript {
             expires_at,
             xid: arr32(v.get("xid")?)?,
             authority_state: arr32(v.get("ast")?)?,
-            key: ClassicalPublicKey::from_value(v.get("key")?)?,
+            key: ApprovalPublicKey::from_value(v.get("key")?)?,
         })
     }
 }
@@ -225,25 +310,67 @@ pub fn transcript_bytes_from_payload(payload: &[u8]) -> Result<Vec<u8>> {
 pub fn sign_approval(
     signer: &SoftwareSigner,
     transcript: &ApprovalTranscript,
-) -> Result<ClassicalSignature> {
-    let operational = signer.classical_public_key();
-    if transcript.key != operational {
+) -> Result<ApprovalSignature> {
+    let ApprovalPublicKey::Classical(key) = &transcript.key else {
+        return Err(AuthError::BrowserApproval("key"));
+    };
+    if key != &signer.classical_public_key() {
         return Err(AuthError::BrowserApproval("key"));
     }
     let payload = approval_payload(&transcript.to_bytes());
-    signer.sign_classical(&payload)
+    Ok(ApprovalSignature::Classical(signer.sign_classical(&payload)?))
 }
 
-/// Verify one classical signature over the browser-approval payload.
+/// Sign with an ML-DSA-87 operational key. The signature is FIPS 204 pure
+/// ML-DSA over the payload, context empty, the same construction native
+/// identity and recrypt use for this parameter set. There is no second
+/// signature. The transcript key must be this public key.
+pub fn sign_approval_ml_dsa87(
+    secret: &fips204::ml_dsa_87::PrivateKey,
+    transcript: &ApprovalTranscript,
+) -> Result<ApprovalSignature> {
+    let ApprovalPublicKey::MlDsa87(_) = &transcript.key else {
+        return Err(AuthError::BrowserApproval("key"));
+    };
+    use fips204::traits::Signer as _;
+    let payload = approval_payload(&transcript.to_bytes());
+    let sig = secret
+        .try_sign(&payload, &[])
+        .map_err(|e| AuthError::Backend(format!("ml-dsa-87 sign: {e}")))?;
+    Ok(ApprovalSignature::MlDsa87(sig.to_vec()))
+}
+
+/// Verify one signature over the browser-approval payload.
 /// The public key is the one inside the transcript. A signature made for
-/// a Challenge does not verify.
+/// a Challenge does not verify. ML-DSA-44 and ML-DSA-65 do not decode.
 pub fn verify_approval(
     transcript_bytes: &[u8],
-    signature: &ClassicalSignature,
+    signature: &ApprovalSignature,
 ) -> Result<ApprovalTranscript> {
     let transcript = ApprovalTranscript::from_bytes(transcript_bytes)?;
     let payload = approval_payload(transcript_bytes);
-    verify_classical(&transcript.key, &payload, signature)?;
+    match (&transcript.key, signature) {
+        (ApprovalPublicKey::Classical(key), ApprovalSignature::Classical(sig)) => {
+            verify_classical(key, &payload, sig)?;
+        }
+        (ApprovalPublicKey::MlDsa87(key), ApprovalSignature::MlDsa87(sig)) => {
+            if sig.len() != ML_DSA_87_SIG {
+                return Err(AuthError::BrowserApproval("ml-dsa-87-sig"));
+            }
+            verify_pq(
+                &PqPublicKey {
+                    alg: PqAlg::MlDsa87,
+                    bytes: key.to_vec(),
+                },
+                &payload,
+                &PqSignature {
+                    alg: PqAlg::MlDsa87,
+                    bytes: sig.clone(),
+                },
+            )?;
+        }
+        _ => return Err(AuthError::BadSignature),
+    }
     Ok(transcript)
 }
 
@@ -288,6 +415,10 @@ pub fn embedded_map_payload(transcript: &ApprovalTranscript) -> Vec<u8> {
 }
 
 fn sample_transcript(key: ClassicalPublicKey, use_for: ApprovalUse) -> ApprovalTranscript {
+    sample_approval(ApprovalPublicKey::Classical(key), use_for)
+}
+
+fn sample_approval(key: ApprovalPublicKey, use_for: ApprovalUse) -> ApprovalTranscript {
     ApprovalTranscript {
         issuer: "https://auth.identikey.me".into(),
         use_for,
@@ -345,7 +476,12 @@ pub fn vector_document() -> String {
     out.push_str("  \"cases\": [\n");
     push_ok(&mut out, "first-party-ed25519", &first.to_bytes(), &ed_sig);
     out.push_str(",\n");
-    push_ok(&mut out, "oidc-p256", &oidc.to_bytes(), &p_sig);
+    push_ok(
+        &mut out,
+        "oidc-p256",
+        &oidc.to_bytes(),
+        &ApprovalSignature::Classical(p_sig),
+    );
     out.push_str(",\n");
     out.push_str("    {\n");
     out.push_str("      \"name\": \"mode-remote-rejected\",\n");
@@ -380,7 +516,7 @@ pub fn vector_document() -> String {
     out
 }
 
-fn push_ok(out: &mut String, name: &str, transcript: &[u8], sig: &ClassicalSignature) {
+fn push_ok(out: &mut String, name: &str, transcript: &[u8], sig: &ApprovalSignature) {
     out.push_str("    {\n");
     out.push_str(&format!("      \"name\": \"{name}\",\n"));
     out.push_str(&format!("      \"transcript\": \"{}\",\n", hex(transcript)));
@@ -389,8 +525,8 @@ fn push_ok(out: &mut String, name: &str, transcript: &[u8], sig: &ClassicalSigna
         hex(&approval_payload(transcript))
     ));
     out.push_str("      \"sig\": {\n");
-    out.push_str(&format!("        \"alg\": \"{}\",\n", sig.alg.tag()));
-    out.push_str(&format!("        \"sig\": \"{}\"\n", hex(&sig.bytes)));
+    out.push_str(&format!("        \"alg\": \"{}\",\n", sig.alg_tag()));
+    out.push_str(&format!("        \"sig\": \"{}\"\n", hex(sig.bytes())));
     out.push_str("      },\n");
     out.push_str("      \"expect\": \"ok\"\n");
     out.push_str("    }");
@@ -484,7 +620,7 @@ mod tests {
         let sig = sign_approval(&ed, &t).unwrap();
         let got = verify_approval(&t.to_bytes(), &sig).unwrap();
         assert_eq!(got, t);
-        assert_eq!(sig.alg, ClassicalAlg::Ed25519);
+        assert_eq!(sig.alg_tag(), ClassicalAlg::Ed25519.tag());
 
         let scalar = blake3::derive_key("test p256", b"k");
         let p = SoftwareSigner::from_p256_seed(scalar).unwrap();
@@ -504,7 +640,10 @@ mod tests {
         let sig = p
             .sign_classical_with_rng(&approval_payload(&bytes), &mut rng)
             .unwrap();
-        assert_eq!(verify_approval(&bytes, &sig).unwrap(), t);
+        assert_eq!(
+            verify_approval(&bytes, &ApprovalSignature::Classical(sig)).unwrap(),
+            t
+        );
     }
 
     #[test]
@@ -535,9 +674,19 @@ mod tests {
         let sig = ed
             .sign_classical(&signing_payload(&chal.to_bytes()))
             .unwrap();
-        assert!(verify_approval(&bytes, &sig).is_err());
+        assert!(verify_approval(&bytes, &ApprovalSignature::Classical(sig)).is_err());
         let approval = sign_approval(&ed, &t).unwrap();
-        assert!(verify_classical(&t.key, &signing_payload(&chal.to_bytes()), &approval).is_err());
+        let ApprovalSignature::Classical(classical) = &approval else {
+            panic!("ed25519");
+        };
+        assert!(
+            verify_classical(
+                t.key.classical().unwrap(),
+                &signing_payload(&chal.to_bytes()),
+                classical
+            )
+            .is_err()
+        );
         assert_ne!(approval_payload(&bytes), signing_payload(&bytes));
     }
 
@@ -549,7 +698,41 @@ mod tests {
         let foreign = other
             .sign_classical(&approval_payload(&t.to_bytes()))
             .unwrap();
-        assert!(verify_approval(&t.to_bytes(), &foreign).is_err());
+        assert!(verify_approval(&t.to_bytes(), &ApprovalSignature::Classical(foreign)).is_err());
+    }
+
+    #[test]
+    fn ml_dsa_87_round_trip_and_other_pq_algs_rejected() {
+        use fips204::traits::{KeyGen as _, SerDes as _};
+        let (pk, sk) = fips204::ml_dsa_87::KG::keygen_from_seed(&[11u8; 32]);
+        let pk_bytes = pk.into_bytes();
+        let t = sample_approval(
+            ApprovalPublicKey::MlDsa87(pk_bytes),
+            ApprovalUse::FirstPartySession,
+        );
+        let sig = sign_approval_ml_dsa87(&sk, &t).unwrap();
+        assert_eq!(sig.bytes().len(), ML_DSA_87_SIG);
+        assert_eq!(verify_approval(&t.to_bytes(), &sig).unwrap(), t);
+        let wrong = ApprovalSignature::Classical(ClassicalSignature {
+            alg: ClassicalAlg::Ed25519,
+            bytes: vec![0; 64],
+        });
+        assert!(verify_approval(&t.to_bytes(), &wrong).is_err());
+
+        let mut bytes = t.to_bytes();
+        let Value::Map(mut entries) = Value::from_bytes(&bytes).unwrap() else {
+            panic!("map");
+        };
+        for (k, v) in &mut entries {
+            if k == "key" {
+                *v = map(vec![
+                    ("alg", Value::Text("ml-dsa-65".into())),
+                    ("key", Value::Bytes(vec![1; 1952])),
+                ]);
+            }
+        }
+        bytes = Value::Map(entries).to_bytes();
+        assert!(ApprovalTranscript::from_bytes(&bytes).is_err());
     }
 
     #[test]

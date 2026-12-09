@@ -69,17 +69,22 @@ The third element is a byte string. An array whose third element is
 the transcript map is a different payload and is rejected.
 
 One operational key signs the payload bytes, with that entry's
-algorithm. This version defines two:
+algorithm. There is no second signature.
 
 | `alg` | Public key | Signature |
 |---|---|---|
 | `ed25519` | 32 bytes | 64 bytes, Ed25519 |
 | `p256` | 33-byte compressed SEC1 | ECDSA P-256, raw `r \|\| s` |
+| `ml-dsa-87` | 2,592 bytes | 4,627 bytes, FIPS 204 pure ML-DSA, context empty |
 
-There is no second signature. A post-quantum key, including
-`control.pq`, is not an approval key in this encoding. The `key` map
-uses the classical tags above. `ml-dsa-87` does not decode as an
-approval key.
+`ml-dsa-44` and `ml-dsa-65` do not decode. ML-DSA-87 uses the same
+construction as a native-identity control signature and as recrypt:
+one signature over these payload bytes, no context string, no second
+algorithm. The codec cannot tell an operational ML-DSA-87 key from
+`control.pq`. Both are the same algorithm and the same sizes. The
+issuer's authority list is what refuses a control key. An Ed25519
+control key is likewise the same algorithm as an Ed25519 operational
+key.
 
 A signature over `dcbor(["identikey-auth/v1", "challenge", …])` does
 not verify as an approval. An approval signature does not verify as
@@ -353,15 +358,14 @@ implementations have to share.
 7. **Authority lock wait is 2 seconds**, then `busy` and 503. The
    design requires a lock and a timeout the app can handle. It does
    not give the duration.
-8. **Approval signatures in this version are Ed25519 or P-256 only.**
-   The design also says an ML-DSA-87 operational key produces one
-   ML-DSA-87 signature. This standard does not define that encoding.
-   A `key` map tagged `ml-dsa-87` is rejected by the classical key
-   decoder, which is what keeps `control.pq` from verifying as an
-   approval. An Ed25519 control key is the same algorithm as an
-   Ed25519 operational key. This signature check cannot tell them
-   apart. The issuer's authority list does that, and it is not this
-   document's codec.
+8. **An ML-DSA-87 operational key produces one ML-DSA-87 signature.**
+   The signature is FIPS 204 pure ML-DSA over the approval payload,
+   context empty, 4,627 bytes. There is no second signature. ML-DSA-44
+   and ML-DSA-65 are rejected. `control.pq` is the same algorithm, so
+   this codec will verify it when that key is the transcript key. The
+   issuer refuses it unless that exact key is an operational entry
+   with `auth`. The same split applies to Ed25519 control and Ed25519
+   operational keys.
 9. **Deny terminals.** The design says the app may deny from any
    non-terminal state. It does not name the ticket state after a
    deny. Here the request becomes `denied` and the ticket becomes
