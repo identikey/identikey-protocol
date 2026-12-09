@@ -212,7 +212,7 @@ Errors are `{ "error": "<code>" }`. The app treats these codes:
 | `error` | HTTP | Meaning | Row |
 |---|---|---|---|
 | `mismatch` | 409 | A transcript field the issuer fixed does not match the stored request. The first and the second leave the request and ticket states as they are and increment a counter. | unchanged |
-| `cancelled` | 409 | This submission is the third mismatch on that ticket, or the eighth counted approve on it, or the ticket or the request is already `cancelled`. The third mismatch and the eighth counted approve cancel the ticket and any attached request. | `cancelled` |
+| `cancelled` | 409 | This submission is the third mismatch on that ticket, or the eighth counted approve on it, or the ticket or the request is already `cancelled`. Also the answer when a browser `claim` or `attach` cancels the ticket (section 5.2). The third mismatch and the eighth counted approve cancel the ticket and any attached request. | `cancelled` |
 | `bad-transcript` | 400 | The transcript bytes do not decode: size, depth, canonical form, NFC, unknown key, window, or key encoding. | unchanged |
 | `bad-signature` | 409 | The signature does not verify, including a high-S P-256 signature or a signature for another purpose. | unchanged |
 | `xid-mismatch` | 409 | The transcript `xid` is not the ticket's XID. | unchanged |
@@ -246,6 +246,9 @@ is counted only after the app secret has matched, so a caller who
 knows `tkt` alone cannot spend it. `stale-state`, `bad-signature`,
 `bad-transcript`, `xid-mismatch`, and `key-not-authorized` count.
 `busy`, `not-attached`, and a resend of the stored transcript do not.
+Nothing else counts: `mismatch` has its own counter, and
+`already-approved`, `denied`, `failed`, `expired`, and `cancelled`
+are answers about a row that is already settled.
 The eighth counted answer is `cancelled`, and it cancels the ticket
 and any attached request together.
 
@@ -377,7 +380,7 @@ attach secret, once, in the body.
 | `POST /native-approval/status` | `{ "req": "<b64url>" }` and the binding cookie. `req` is not a query parameter. | `200` `{ "state": "<request state>" }` |
 | `POST /native-approval/cancel` | `{ "req": "<b64url>" }` | `200` `{ "state": "cancelled" }` |
 | `POST /native-approval/complete` | `{ "req": "<b64url>" }` | `200` only after the session or the code has been issued: `{ "state": "completed", "session": true }` for a first-party request, `{ "state": "completed", "redirect": "<url>" }` for an OIDC request |
-| `POST /native-approval/park` | the form the issuer's sign-in page posts: the `/authorize` query, unchanged | the waiting page, HTML, and sets the cookie when it is absent |
+| `POST /native-approval/park` | no body. The request URL carries the `/authorize` query, unchanged. The issuer's sign-in page posts it with a form whose action is that URL | the waiting page, HTML, and sets the cookie when it is absent |
 
 Every call in this table except the `GET` page is refused with `403`
 `{ "error": "cross-site" }` unless `Sec-Fetch-Site` is `same-origin`
@@ -403,8 +406,14 @@ page offers a stored `req`, it reads `status` and offers it only when
 the state is `created`.
 
 The attach page shows the ticket's declared identity, from the claim
-response, and which sign-in will be attached (for an OIDC request,
-the client), before the click. The page that created or parked a
+response, and which sign-in will be attached, before the click. For
+an OIDC request that is the client. The page that parked the request
+stores the `client_id` beside `req` in the same origin storage, and
+the attach page shows the one stored with the `req` it will attach.
+The claim response does not carry a client, because the issuer is not
+asked which requests a browser has. The identity is shown so the
+person can compare it with the one the app shows. A holder of the
+attach secret therefore learns the ticket's declared XID. The page that created or parked a
 request polls `status` and calls `complete`. For a first-party request
 that is the attach page itself.
 
@@ -414,7 +423,14 @@ Claim then binds the ticket to the binding cookie. It sets that
 cookie when the browser does not already have one, and stores
 SHA-256 of the cookie as the ticket's claim binding. A second claim,
 including a retry from the same browser, cancels the ticket and any
-request attached to it. That is deliberate.
+request attached to it. That is deliberate. A claim that arrives
+after the ticket's 120 seconds returns `expired` and cancels nothing.
+
+The binding cookie is `__Host-identikey-bind`, with `Max-Age` 600. The
+issuer sends it again, with the same value, on `requests`, `park`,
+and `claim`, so it outlives any request it binds. A successful
+`complete` replaces it with a new value. A `req` from before that
+replacement is then one this browser cannot attach.
 
 Attach checks the secret first. A wrong attach secret returns
 `bad-secret` and changes nothing. `tkt` alone cannot cancel a ticket.
@@ -449,7 +465,9 @@ that commit (section 6). A crash before the commit leaves the request
 `approved`, and complete is retried. When the commit succeeded and
 the session or the code could not be issued, complete returns
 `start-again`. The request stays `completed`, nothing is issued
-later, and the page offers a new sign-in.
+later, and the page offers a new sign-in. The app reads `used` for
+that ticket and cannot tell this case from a sign-in that finished.
+The page's message is the one that is right.
 
 `complete` for a request in any other state returns that state's
 code and changes nothing: `not-attached` for `created`,
@@ -533,7 +551,8 @@ implementations have to share.
    and `POST /native-approval/deny`. The browser calls are
    `POST /native-approval/requests`, `POST /native-approval/claim`,
    `POST /native-approval/attach`, `POST /native-approval/status`,
-   `POST /native-approval/cancel`, and `POST /native-approval/complete`.
+   `POST /native-approval/cancel`, `POST /native-approval/complete`, and
+   `POST /native-approval/park`.
 2. **JSON bodies, unpadded base64url.** The transcript itself stays
    canonical dCBOR, carried as one base64url field on approve. HTTP
    bodies are JSON so the attach page and the app share one encoding.
