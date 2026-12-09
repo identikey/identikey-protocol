@@ -232,6 +232,8 @@ Errors are `{ "error": "<code>" }`. The app treats these codes:
 | `text-length` | 400 | A text the issuer would copy is longer than 2,048 bytes. | nothing stored |
 | `malformed` | 400 | The JSON body does not parse, or a base64url field is not valid base64url or has the wrong length. | unchanged |
 | `authority-changed` | 409 | `complete` found the key no longer authorized under the head as it is now. | request `failed` |
+| `not-approved` | 409 | `complete` arrived for a request that is `attached` and not yet approved. | unchanged |
+| `start-again` | 409 | `complete` committed `completed` and the session or the code could not be issued. Nothing is issued later. The page offers a new sign-in. | stays `completed` |
 
 Only `mismatch` counts toward the three. `bad-transcript`,
 `bad-signature`, `xid-mismatch`, `not-attached`, `rate-limited`,
@@ -371,7 +373,9 @@ OIDC requests are created only by `/authorize`, after that route has
 validated the client, the redirect URI, the scope, and PKCE. The
 browser's `POST /native-approval/requests` creates a first-party
 request and nothing else. There is no call that lists this browser's
-pending requests. The page keeps `req`.
+pending requests. The page keeps `req` in storage scoped to the issuer
+origin, and the attach tab reads it from there. The issuer is not
+asked which requests a browser has.
 
 Claim checks the attach secret first. A wrong secret, or a secret
 that is not 32 bytes, returns `bad-secret` and changes nothing.
@@ -398,9 +402,25 @@ different one does not read or change the row.
 
 `complete` runs only from `approved`, only with the cookie whose
 SHA-256 is `bind`, and at most once. A second complete returns
-`already-completed` and does not issue again. The consumed state and
-the issued artifact commit in one transaction. A crash before that
-commit leaves the request `approved`, and complete is retried.
+`already-completed` and does not issue again. The move to `completed`
+commits first, and the session or the code is issued once, after
+that commit (section 6). A crash before the commit leaves the request
+`approved`, and complete is retried. When the commit succeeded and
+the session or the code could not be issued, complete returns
+`start-again`. The request stays `completed`, nothing is issued
+later, and the page offers a new sign-in.
+
+`complete` for a request in any other state returns that state's
+code and changes nothing: `not-attached` for `created`,
+`not-approved` for `attached`, and `denied`, `cancelled`, `expired`,
+or `failed` for those states.
+
+A `req` that the issuer does not hold, on `status`, `cancel`, or
+`complete`, is the same answer as a missing or different cookie:
+`bad-secret`. On `attach`, after the secret and the claiming cookie
+have passed, a `req` the issuer does not hold returns `expired` and
+changes nothing, so a stale `req` kept by the page does not cancel
+the ticket.
 
 ## 6. States
 
@@ -474,7 +494,7 @@ implementations have to share.
    `GET /native-approval/tickets/{tkt}`, `POST /native-approval/approve`,
    and `POST /native-approval/deny`. The browser calls are
    `POST /native-approval/requests`, `POST /native-approval/claim`,
-   `POST /native-approval/attach`, `GET /native-approval/status`,
+   `POST /native-approval/attach`, `POST /native-approval/status`,
    `POST /native-approval/cancel`, and `POST /native-approval/complete`.
 2. **JSON bodies, unpadded base64url.** The transcript itself stays
    canonical dCBOR, carried as one base64url field on approve. HTTP
