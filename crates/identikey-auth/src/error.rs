@@ -52,6 +52,9 @@ pub enum AuthError {
 
     #[error("hardware secret prompt was cancelled")]
     Cancelled,
+
+    #[error("browser approval: {0}")]
+    BrowserApproval(&'static str),
 }
 
 pub type Result<T> = std::result::Result<T, AuthError>;

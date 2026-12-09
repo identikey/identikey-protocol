@@ -42,6 +42,7 @@ mod cbor;
 
 pub mod algorithm;
 pub mod attestation;
+pub mod browser_approval;
 pub mod challenge;
 pub mod enclave;
 pub mod error;
@@ -54,6 +55,10 @@ pub mod state;
 pub mod verify;
 
 pub use algorithm::{ClassicalAlg, PqAlg};
+pub use browser_approval::{
+    approval_payload, sign_approval, transcript_bytes_from_payload, verify_approval,
+    ApprovalTranscript, ApprovalUse, OidcFields, PURPOSE_BROWSER_APPROVAL,
+};
 pub use attestation::{attest_node_id, verify_node_attestation, NodeAttestation};
 pub use challenge::{signing_payload, Challenge, Response, VERSION};
 pub use error::{AuthError, Result};
