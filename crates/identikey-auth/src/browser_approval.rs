@@ -3,7 +3,8 @@
 //! The signed bytes are `dcbor(["identikey-auth/v1", "browser-approval", transcript])`.
 //! A Challenge signature is a different second element and does not verify here.
 
-use crate::cbor::{map, Value};
+use dcbor::{CBORCase, Map, CBOR};
+
 use crate::challenge::CONTEXT;
 use crate::error::{AuthError, Result};
 use crate::algorithm::PqAlg;
@@ -94,22 +95,35 @@ impl ApprovalPublicKey {
         }
     }
 
-    pub fn to_value(&self) -> Value {
-        match self {
-            Self::Classical(key) => key.to_value(),
-            Self::MlDsa87(key) => map(vec![
-                ("alg", Value::Text("ml-dsa-87".into())),
-                ("key", Value::Bytes(key.to_vec())),
-            ]),
-        }
+    /// dCBOR `{ "alg": tstr, "key": bstr }`. These bytes are the key identity.
+    pub fn to_cbor(&self) -> CBOR {
+        let mut map = Map::new();
+        map.insert("alg", self.alg_tag());
+        map.insert("key", CBOR::to_byte_string(self.bytes()));
+        CBOR::from(map)
     }
 
-    pub fn from_value(v: &Value) -> Result<Self> {
-        let alg = v.get("alg")?.as_text()?;
+    pub fn encoded(&self) -> Vec<u8> {
+        self.to_cbor().to_cbor_data()
+    }
+
+    pub fn from_cbor(v: &CBOR) -> Result<Self> {
+        let keys = map_keys(v)?;
+        exact_keys(&keys, &["alg", "key"])?;
+        let alg = text(get(v, "alg")?)?;
+        let bytes = get(v, "key")?
+            .as_byte_string()
+            .ok_or(AuthError::BrowserApproval("key"))?;
         match alg {
-            "ed25519" | "p256" => Ok(Self::Classical(ClassicalPublicKey::from_value(v)?)),
+            "ed25519" | "p256" => {
+                let alg = crate::ClassicalAlg::from_tag(alg)
+                    .map_err(|_| AuthError::BrowserApproval("key-alg"))?;
+                Ok(Self::Classical(ClassicalPublicKey {
+                    alg,
+                    bytes: bytes.to_vec(),
+                }))
+            }
             "ml-dsa-87" => {
-                let bytes = v.get("key")?.as_bytes()?;
                 let key: [u8; ML_DSA_87_PK] = bytes
                     .try_into()
                     .map_err(|_| AuthError::BrowserApproval("ml-dsa-87-key"))?;
@@ -137,34 +151,41 @@ impl ApprovalSignature {
 }
 
 impl ApprovalTranscript {
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut entries = vec![
-            ("v", Value::Uint(1)),
-            ("iss", Value::Text(self.issuer.clone())),
-            ("purpose", Value::Text(self.purpose_text().to_string())),
-            ("mode", Value::Text(MODE_LOCAL.to_string())),
-            ("req", Value::Bytes(self.request_id.to_vec())),
-            ("srv", Value::Bytes(self.server_random.to_vec())),
-            ("tkt", Value::Bytes(self.ticket_id.to_vec())),
-            ("bind", Value::Bytes(self.bind.to_vec())),
-            ("iat", Value::Uint(self.issued_at)),
-            ("exp", Value::Uint(self.expires_at)),
-            ("xid", Value::Bytes(self.xid.to_vec())),
-            ("ast", Value::Bytes(self.authority_state.to_vec())),
-            ("key", self.key.to_value()),
-        ];
+    pub fn to_cbor(&self) -> CBOR {
+        let mut map = Map::new();
+        map.insert("v", 1);
+        map.insert("iss", self.issuer.as_str());
+        map.insert("purpose", self.purpose_text());
+        map.insert("mode", MODE_LOCAL);
+        map.insert("req", CBOR::to_byte_string(self.request_id));
+        map.insert("srv", CBOR::to_byte_string(self.server_random));
+        map.insert("tkt", CBOR::to_byte_string(self.ticket_id));
+        map.insert("bind", CBOR::to_byte_string(self.bind));
+        map.insert("iat", self.issued_at);
+        map.insert("exp", self.expires_at);
+        map.insert("xid", CBOR::to_byte_string(self.xid));
+        map.insert("ast", CBOR::to_byte_string(self.authority_state));
+        map.insert("key", self.key.to_cbor());
         if let ApprovalUse::OidcAuthorization(oidc) = &self.use_for {
-            entries.push(("oidc", oidc.to_value()));
+            map.insert("oidc", oidc.to_cbor());
         }
-        map(entries).to_bytes()
+        CBOR::from(map)
     }
 
-    /// Decode canonical transcript bytes. Unknown keys, a non-local mode,
-    /// a window longer than [`MAX_WINDOW_SECS`], and a map that does not
-    /// re-encode to the same bytes are rejected.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_cbor().to_cbor_data()
+    }
+
+    /// Decode one dCBOR transcript. `dcbor` must accept the bytes, and
+    /// re-encoding that value must be those same bytes. Unknown keys, a
+    /// non-local mode, and a window longer than [`MAX_WINDOW_SECS`] are
+    /// rejected.
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
-        let v = Value::from_bytes(data)?;
-        let parsed = Self::from_value(&v)?;
+        let v = CBOR::try_from_data(data).map_err(|_| AuthError::BrowserApproval("cbor"))?;
+        if v.to_cbor_data() != data {
+            return Err(AuthError::BrowserApproval("not canonical"));
+        }
+        let parsed = Self::from_cbor(&v)?;
         if parsed.to_bytes() != data {
             return Err(AuthError::BrowserApproval("not canonical"));
         }
@@ -178,9 +199,9 @@ impl ApprovalTranscript {
         }
     }
 
-    fn from_value(v: &Value) -> Result<Self> {
+    fn from_cbor(v: &CBOR) -> Result<Self> {
         let keys = map_keys(v)?;
-        let purpose = v.get("purpose")?.as_text()?;
+        let purpose = text(get(v, "purpose")?)?;
         let expect: &[&str] = match purpose {
             PURPOSE_FIRST_PARTY => &[
                 "ast", "bind", "exp", "iat", "iss", "key", "mode", "purpose", "req", "srv", "tkt",
@@ -193,57 +214,56 @@ impl ApprovalTranscript {
             _ => return Err(AuthError::BrowserApproval("purpose")),
         };
         exact_keys(&keys, expect)?;
-        let version = v.get("v")?.as_uint()?;
+        let version = uint(get(v, "v")?)?;
         if version != 1 {
             return Err(AuthError::BrowserApproval("version"));
         }
-        if v.get("mode")?.as_text()? != MODE_LOCAL {
+        if text(get(v, "mode")?)? != MODE_LOCAL {
             return Err(AuthError::BrowserApproval("mode"));
         }
-        let issued_at = v.get("iat")?.as_uint()?;
-        let expires_at = v.get("exp")?.as_uint()?;
+        let issued_at = uint(get(v, "iat")?)?;
+        let expires_at = uint(get(v, "exp")?)?;
         if expires_at < issued_at || expires_at - issued_at > MAX_WINDOW_SECS {
             return Err(AuthError::BrowserApproval("window"));
         }
         let use_for = match purpose {
             PURPOSE_FIRST_PARTY => ApprovalUse::FirstPartySession,
-            PURPOSE_OIDC => ApprovalUse::OidcAuthorization(OidcFields::from_value(v.get("oidc")?)?),
+            PURPOSE_OIDC => ApprovalUse::OidcAuthorization(OidcFields::from_cbor(get(v, "oidc")?)?),
             _ => return Err(AuthError::BrowserApproval("purpose")),
         };
         Ok(Self {
-            issuer: v.get("iss")?.as_text()?.to_string(),
+            issuer: text(get(v, "iss")?)?.to_string(),
             use_for,
-            request_id: arr16(v.get("req")?)?,
-            server_random: arr32(v.get("srv")?)?,
-            ticket_id: arr16(v.get("tkt")?)?,
-            bind: arr32(v.get("bind")?)?,
+            request_id: arr16(get(v, "req")?)?,
+            server_random: arr32(get(v, "srv")?)?,
+            ticket_id: arr16(get(v, "tkt")?)?,
+            bind: arr32(get(v, "bind")?)?,
             issued_at,
             expires_at,
-            xid: arr32(v.get("xid")?)?,
-            authority_state: arr32(v.get("ast")?)?,
-            key: ApprovalPublicKey::from_value(v.get("key")?)?,
+            xid: arr32(get(v, "xid")?)?,
+            authority_state: arr32(get(v, "ast")?)?,
+            key: ApprovalPublicKey::from_cbor(get(v, "key")?)?,
         })
     }
 }
 
 impl OidcFields {
-    fn to_value(&self) -> Value {
-        let mut entries = vec![
-            ("client_id", Value::Text(self.client_id.clone())),
-            ("redirect_uri", Value::Text(self.redirect_uri.clone())),
-            ("code_challenge", Value::Text(self.code_challenge.clone())),
-            ("scope", Value::Text(self.scope.clone())),
-        ];
+    fn to_cbor(&self) -> CBOR {
+        let mut map = Map::new();
+        map.insert("client_id", self.client_id.as_str());
+        map.insert("redirect_uri", self.redirect_uri.as_str());
+        map.insert("code_challenge", self.code_challenge.as_str());
+        map.insert("scope", self.scope.as_str());
         if let Some(nonce) = &self.nonce {
-            entries.push(("nonce", Value::Text(nonce.clone())));
+            map.insert("nonce", nonce.as_str());
         }
         if let Some(state) = &self.rp_state {
-            entries.push(("rp_state", Value::Bytes(state.to_vec())));
+            map.insert("rp_state", CBOR::to_byte_string(state.as_slice()));
         }
-        map(entries)
+        CBOR::from(map)
     }
 
-    fn from_value(v: &Value) -> Result<Self> {
+    fn from_cbor(v: &CBOR) -> Result<Self> {
         let keys = map_keys(v)?;
         for k in &keys {
             match k.as_str() {
@@ -257,19 +277,19 @@ impl OidcFields {
                 return Err(AuthError::BrowserApproval("oidc-key"));
             }
         }
-        let rp_state = match v.get_opt("rp_state")? {
+        let rp_state = match lookup(v, "rp_state") {
             None => None,
             Some(b) => Some(arr32(b)?),
         };
-        let nonce = match v.get_opt("nonce")? {
+        let nonce = match lookup(v, "nonce") {
             None => None,
-            Some(t) => Some(t.as_text()?.to_string()),
+            Some(t) => Some(text(t)?.to_string()),
         };
         Ok(Self {
-            client_id: v.get("client_id")?.as_text()?.to_string(),
-            redirect_uri: v.get("redirect_uri")?.as_text()?.to_string(),
-            code_challenge: v.get("code_challenge")?.as_text()?.to_string(),
-            scope: v.get("scope")?.as_text()?.to_string(),
+            client_id: text(get(v, "client_id")?)?.to_string(),
+            redirect_uri: text(get(v, "redirect_uri")?)?.to_string(),
+            code_challenge: text(get(v, "code_challenge")?)?.to_string(),
+            scope: text(get(v, "scope")?)?.to_string(),
             nonce,
             rp_state,
         })
@@ -278,31 +298,36 @@ impl OidcFields {
 
 /// `dcbor([CONTEXT, "browser-approval", bstr(transcript bytes)])`.
 pub fn approval_payload(transcript_bytes: &[u8]) -> Vec<u8> {
-    Value::Array(vec![
-        Value::Text(CONTEXT.to_string()),
-        Value::Text(PURPOSE_BROWSER_APPROVAL.to_string()),
-        Value::Bytes(transcript_bytes.to_vec()),
+    CBOR::from(vec![
+        CBOR::from(CONTEXT),
+        CBOR::from(PURPOSE_BROWSER_APPROVAL),
+        CBOR::to_byte_string(transcript_bytes),
     ])
-    .to_bytes()
+    .to_cbor_data()
 }
 
 /// Return the transcript byte string inside a payload. The third element
 /// must be a byte string. A transcript map in that position is rejected.
+/// The payload itself must re-encode to the same bytes.
 pub fn transcript_bytes_from_payload(payload: &[u8]) -> Result<Vec<u8>> {
-    let v = Value::from_bytes(payload)?;
-    let Value::Array(items) = v else {
+    let v = CBOR::try_from_data(payload).map_err(|_| AuthError::BrowserApproval("payload"))?;
+    if v.to_cbor_data() != payload {
+        return Err(AuthError::BrowserApproval("not canonical"));
+    }
+    let Some(items) = v.as_array() else {
         return Err(AuthError::BrowserApproval("payload"));
     };
     if items.len() != 3 {
         return Err(AuthError::BrowserApproval("payload"));
     }
-    if items[0].as_text()? != CONTEXT || items[1].as_text()? != PURPOSE_BROWSER_APPROVAL {
+    if items[0].as_text() != Some(CONTEXT) || items[1].as_text() != Some(PURPOSE_BROWSER_APPROVAL)
+    {
         return Err(AuthError::BrowserApproval("payload"));
     }
-    match &items[2] {
-        Value::Bytes(b) => Ok(b.clone()),
-        _ => Err(AuthError::BrowserApproval("payload-not-bytes")),
-    }
+    items[2]
+        .as_byte_string()
+        .map(|b| b.to_vec())
+        .ok_or(AuthError::BrowserApproval("payload-not-bytes"))
 }
 
 /// Sign `transcript` with the operational classical key. The transcript's
@@ -374,10 +399,37 @@ pub fn verify_approval(
     Ok(transcript)
 }
 
-fn map_keys(v: &Value) -> Result<Vec<String>> {
-    match v {
-        Value::Map(entries) => Ok(entries.iter().map(|(k, _)| k.clone()).collect()),
-        _ => Err(AuthError::Cbor("expected map".into())),
+fn map_keys(v: &CBOR) -> Result<Vec<String>> {
+    let Some(map) = v.as_map() else {
+        return Err(AuthError::BrowserApproval("map"));
+    };
+    let mut keys = Vec::new();
+    for (k, _) in map.iter() {
+        let Some(text) = k.as_text() else {
+            return Err(AuthError::BrowserApproval("key"));
+        };
+        keys.push(text.to_string());
+    }
+    Ok(keys)
+}
+
+fn lookup<'a>(v: &'a CBOR, name: &str) -> Option<&'a CBOR> {
+    let map = v.as_map()?;
+    map.iter().find(|(k, _)| k.as_text() == Some(name)).map(|(_, v)| v)
+}
+
+fn get<'a>(v: &'a CBOR, name: &str) -> Result<&'a CBOR> {
+    lookup(v, name).ok_or(AuthError::BrowserApproval("missing"))
+}
+
+fn text(v: &CBOR) -> Result<&str> {
+    v.as_text().ok_or(AuthError::BrowserApproval("text"))
+}
+
+fn uint(v: &CBOR) -> Result<u64> {
+    match v.as_case() {
+        CBORCase::Unsigned(n) => Ok(*n),
+        _ => Err(AuthError::BrowserApproval("uint")),
     }
 }
 
@@ -390,28 +442,30 @@ fn exact_keys(got: &[String], expect_sorted: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn arr16(v: &Value) -> Result<[u8; 16]> {
-    let b = v.as_bytes()?;
+fn arr16(v: &CBOR) -> Result<[u8; 16]> {
+    let b = v
+        .as_byte_string()
+        .ok_or(AuthError::BrowserApproval("length"))?;
     b.try_into()
         .map_err(|_| AuthError::BrowserApproval("length"))
 }
 
-fn arr32(v: &Value) -> Result<[u8; 32]> {
-    let b = v.as_bytes()?;
+fn arr32(v: &CBOR) -> Result<[u8; 32]> {
+    let b = v
+        .as_byte_string()
+        .ok_or(AuthError::BrowserApproval("length"))?;
     b.try_into()
         .map_err(|_| AuthError::BrowserApproval("length"))
 }
 
 /// A payload whose third element is the transcript map, not its bytes.
 pub fn embedded_map_payload(transcript: &ApprovalTranscript) -> Vec<u8> {
-    let raw = transcript.to_bytes();
-    let map_value = Value::from_bytes(&raw).expect("transcript encodes");
-    Value::Array(vec![
-        Value::Text(CONTEXT.to_string()),
-        Value::Text(PURPOSE_BROWSER_APPROVAL.to_string()),
-        map_value,
+    CBOR::from(vec![
+        CBOR::from(CONTEXT),
+        CBOR::from(PURPOSE_BROWSER_APPROVAL),
+        transcript.to_cbor(),
     ])
-    .to_bytes()
+    .to_cbor_data()
 }
 
 fn sample_transcript(key: ClassicalPublicKey, use_for: ApprovalUse) -> ApprovalTranscript {
@@ -576,15 +630,17 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn rewrite_mode_remote(canonical: &[u8]) -> Vec<u8> {
-    let Value::Map(mut entries) = Value::from_bytes(canonical).unwrap() else {
-        panic!("map");
-    };
-    for (k, v) in &mut entries {
-        if k == "mode" {
-            *v = Value::Text("remote".into());
+    let cbor = CBOR::try_from_data(canonical).unwrap();
+    let map = cbor.as_map().unwrap();
+    let mut out = Map::new();
+    for (k, v) in map.iter() {
+        if k.as_text() == Some("mode") {
+            out.insert("mode", "remote");
+        } else {
+            out.insert(k.clone(), v.clone());
         }
     }
-    Value::Map(entries).to_bytes()
+    CBOR::from(out).to_cbor_data()
 }
 
 #[cfg(test)]
@@ -719,34 +775,31 @@ mod tests {
         });
         assert!(verify_approval(&t.to_bytes(), &wrong).is_err());
 
-        let mut bytes = t.to_bytes();
-        let Value::Map(mut entries) = Value::from_bytes(&bytes).unwrap() else {
-            panic!("map");
-        };
-        for (k, v) in &mut entries {
-            if k == "key" {
-                *v = map(vec![
-                    ("alg", Value::Text("ml-dsa-65".into())),
-                    ("key", Value::Bytes(vec![1; 1952])),
-                ]);
+        let cbor = CBOR::try_from_data(&t.to_bytes()).unwrap();
+        let map = cbor.as_map().unwrap();
+        let mut out = Map::new();
+        let mut key = Map::new();
+        key.insert("alg", "ml-dsa-65");
+        key.insert("key", CBOR::to_byte_string(vec![1u8; 1952]));
+        for (k, v) in map.iter() {
+            if k.as_text() == Some("key") {
+                out.insert("key", CBOR::from(key.clone()));
+            } else {
+                out.insert(k.clone(), v.clone());
             }
         }
-        bytes = Value::Map(entries).to_bytes();
-        assert!(ApprovalTranscript::from_bytes(&bytes).is_err());
+        assert!(ApprovalTranscript::from_bytes(&CBOR::from(out).to_cbor_data()).is_err());
     }
 
     #[test]
     fn unknown_key_and_long_window_are_rejected() {
         let ed = SoftwareSigner::from_ed25519_seed([7u8; 32]);
         let mut t = sample_transcript(ed.classical_public_key(), ApprovalUse::FirstPartySession);
-        let mut bytes = t.to_bytes();
-        let Value::Map(mut entries) = Value::from_bytes(&bytes).unwrap() else {
-            panic!("map");
-        };
-        entries.push(("extra".into(), Value::Uint(1)));
-        assert!(ApprovalTranscript::from_bytes(&Value::Map(entries).to_bytes()).is_err());
+        let cbor = CBOR::try_from_data(&t.to_bytes()).unwrap();
+        let mut map = cbor.as_map().unwrap().clone();
+        map.insert("extra", 1);
+        assert!(ApprovalTranscript::from_bytes(&CBOR::from(map).to_cbor_data()).is_err());
         t.expires_at = t.issued_at + 301;
-        bytes = t.to_bytes();
-        assert!(ApprovalTranscript::from_bytes(&bytes).is_err());
+        assert!(ApprovalTranscript::from_bytes(&t.to_bytes()).is_err());
     }
 }

@@ -15,11 +15,13 @@ is no pairing code, no check value, and no remote opt-in.
 
 ## 1. Transcript
 
-A transcript is a canonical dCBOR map with text keys, per
-[`dcbor-determinism.md`](dcbor-determinism.md). A verifier accepts
-only bytes that decode and re-encode to themselves. Unknown keys are
-refused. `exp - iat` is at most 300. `exp` is greater than or equal
-to `iat`.
+A transcript is one dCBOR value, encoded and decoded with the
+`dcbor` crate, the same verifiable structure as a group record and a
+Dreamball envelope. A verifier accepts the bytes only when `dcbor`
+decodes them and re-encoding that value is the same bytes. Unknown
+keys are refused. `exp - iat` is at most 300. `exp` is greater than
+or equal to `iat`. The determinism rules are
+[`dcbor-determinism.md`](dcbor-determinism.md).
 
 ```
 ApprovalTranscript := {
