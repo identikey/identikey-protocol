@@ -490,7 +490,8 @@ record and then fail before it answers. The publisher counts such a
 request neither as stored nor as not stored. It learns the truth from
 the read-back of step 3, or by sending the same record again:
 `duplicate` means it was stored, and a document sent with it is then
-stored too. A receipt is never written from an error.
+stored too. A receipt that says a host is `done`, and the mark, are
+never written from an error. A receipt may record the failure.
 
 A 429 or 503 is retried up to five times, waiting `Retry-After`, up to
 60 seconds. A `Retry-After` over 60 seconds is not waited for, and
