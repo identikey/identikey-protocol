@@ -636,7 +636,7 @@ n is the length of a reply's chain.
 
 | Shape | Source | `chain` | `other` |
 |---|---|---|---|
-| A | Replies X and Y (X from the host named earlier in the document) first differ at position f | X's records 1 to f | Y's record f |
+| A | Replies X and Y (X from the host whose declared URI, in its compared form, sorts first as bytes; a document gives its hosts no order) first differ at position f | X's records 1 to f | Y's record f |
 | B | Reply X, `other` entry e, `conflict` or `retained`, seq(e) ≤ n | X's records 1 to seq(e) | e |
 | C | Reply X, `other` entry h, `superseded` | all of X's chain | h |
 | D | Reply X, `other` entry e, `conflict` or `retained`, seq(e) = n + 1 | all of X's chain | h, then e |
