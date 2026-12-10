@@ -484,6 +484,14 @@ For each declared host of the held head's document:
    is done and not exact holds something this wallet does not: a
    rival, a handoff, or a longer chain.
 
+An answer that is not a result (a 500, a dropped connection, a
+timeout) says nothing about what the host stored. A host can store a
+record and then fail before it answers. The publisher counts such a
+request neither as stored nor as not stored. It learns the truth from
+the read-back of step 3, or by sending the same record again:
+`duplicate` means it was stored, and a document sent with it is then
+stored too. A receipt is never written from an error.
+
 A 429 or 503 is retried up to five times, waiting `Retry-After`, up to
 60 seconds. A `Retry-After` over 60 seconds is not waited for, and
 that request is not retried in this run. A host that is missing,
