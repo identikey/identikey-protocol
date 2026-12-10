@@ -99,11 +99,16 @@ A URI is a valid declared host only when all of these hold:
   or ending with `-`; at most 253 bytes; no trailing `.`;
 - the host is not an IP literal, and its labels are not all digits;
 - the host is not `localhost` and does not end in `.localhost`;
-- a port, when present, is 1 to 5 digits and at most 65535.
+- a port, when present, is 1 to 5 ASCII digits and at most 65535. A
+  `:` with nothing after it is not a port, and neither is a number
+  written with more than 5 digits, whatever its value:
+  `https://example.com:` and `https://example.com:000443` are refused.
+  A check must read the port from the written text. A URL library that
+  repairs either form is not the rule.
 
 Two URIs are **compared** in this form: scheme `https`, the host in
-lower case, the port left out when it is 443, the path as written, and
-one trailing `/` dropped. A declared set has 2 to 5 entries, and no
+lower case, the port as a number without leading zeros and left out
+when it is 443, the path as written, and one trailing `/` dropped. A declared set has 2 to 5 entries, and no
 two entries have the same host name.
 
 A writer refuses to sign a document that breaks any rule. A reader
@@ -219,11 +224,25 @@ host with the part of its chain that named that host, and the document
 rule then applies to the bundle's last record. A seed for a XID the
 host already serves stores whatever the host lacks.
 
-One case has no row in the design's table and is recorded for the
-owner (`build-questions.md`, 7): a seed record that the host already
-holds as evidence, byte for byte. The verifier's answer is `duplicate`
-and nothing is stored. The outcome is `duplicate`, and the host does
-not start to serve.
+**`duplicate` on PUT (an amendment to the design's table, accepted
+2026-12-10).** The design gave PUT the outcomes `seeded`, `conflict`
+and `retained` among the 200 answers. This standard adds `duplicate`
+to them for one case: a seed record that the host already holds as
+evidence, byte for byte. The verifier's answer for it is `duplicate`
+and nothing is stored, so `conflict` or `retained` would claim a write
+that did not happen. The outcome is `duplicate`, there is no `have`
+that moved, and the host does not start to serve. The caller has
+already proved a signed chain that names this host, so the answer is
+given only after that proof (section 6).
+
+A publisher that gets `duplicate` to a seed treats it as it treats
+every answer other than `seeded` (8.1): the host is
+`failed:duplicate` in this run, nothing more is sent to it, and the
+seed is not sent again in this run, because the same seed gets the
+same answer. It means the host holds another chain for the XID, keeps
+the publisher's record beside it as evidence, and does not serve the
+XID. The identity is not published while a declared host is in that
+state.
 
 ## 5. Results
 
@@ -243,7 +262,7 @@ reasons a host gives today are `too-large`, `not-committed` and
 | Outcome | HTTP | Stored | Given for |
 |---|---|---|---|
 | `accepted`, `superseded`, `conflict`, `retained` | 200 | one record | a served XID. On PUT, `conflict` or `retained` is the outcome of a verified seed that a held record stopped |
-| `duplicate` | 200 | nothing | a served XID; PUT as in 4.5 |
+| `duplicate` | 200 | nothing | a served XID on POST. On PUT, a verified seed whose record the host already holds as evidence (4.5); the host does not start to serve |
 | `seeded` (PUT only) | 200 | the records the host lacked, the document | a bundle that proves the XID names this host |
 | `refused:not-linked` | 409 | nothing | any XID. For a XID the host does not serve it is the only POST answer that is not decided from the request alone or from the load on the host |
 | `refused:not-declared` (PUT only) | 409 | nothing | any XID, from the request alone |
@@ -320,12 +339,18 @@ app secret>`, as the approval calls do. The body:
 - `chain`: the wallet's whole chain, in order. No document and no
   `other`.
 
-The provider does these in order. Every failure is the one answer
-`not-synced`. Nothing before step 7 reads what the provider holds for
-the XID, so for a caller who fails earlier the answer and the work do
-not depend on whether the provider holds it.
+The provider does these in order. A failure of step 1 has a transport
+answer. From step 2 on, every failure is the one answer `not-synced`.
+Nothing before step 7 reads what the provider holds for the XID, so
+for a caller who fails earlier the answer and the work do not depend
+on whether the provider holds it.
 
-1. Transport: the body cap, the source's rate, the in-flight cap.
+1. Transport, decided from the request alone, before any ticket or
+   identity is looked at: the body cap in bytes (413, empty body), the
+   source's rate (429 `refused:rate`, `Retry-After`), the host's cap
+   on requests in flight (503 `refused:busy`, `Retry-After`). A body
+   that is not the request's map, and a missing or malformed bearer
+   value, are `not-synced`.
 2. Ticket. `tkt` names a ticket, SHA-256 of the bearer secret equals
    its stored hash (compared in constant time), the ticket and its
    request are both `attached`, and the provider's clock is at or
@@ -338,7 +363,8 @@ not depend on whether the provider holds it.
    ticket. A second is `not-synced`. The ticket's one sync is spent
    here, also when a later step fails.
 5. Shape of the chain, no signature work: at most the host's seed cap
-   in records and bytes; every record's `xid` is the transcript's; the
+   in records (the cap in bytes was step 1); every record's `xid` is
+   the transcript's; the
    sequences are 1 to n; SHA-256 of the last record is the
    transcript's authority state; the last record lists the
    transcript's key, by exact `alg` and exact key bytes, as an
@@ -347,17 +373,24 @@ not depend on whether the provider holds it.
    contains the provider's clock.
 6. Verify the chain on a new verifier state, outside any lock: every
    record `accepted`, the final status `active`, and the authority the
-   last record.
+   last record. A host that cannot give the request a worker in time
+   answers `not-synced`.
 7. Read what the provider holds for the XID. Go on only when there is
    nothing, or an `active` chain that is a prefix of the sent chain or
    equal to it, with no pin that the sent chain does not satisfy. A
    longer chain, a different record at any sequence, a handoff, or
-   evidence is `not-synced` and nothing is stored.
+   evidence is `not-synced` and nothing is stored. A pin does not
+   refuse by itself: an identity whose stored prefix is `active` under
+   a pin that the sent chain satisfies is extended like any other.
 8. Store each record the provider lacks, in order. All of them are
    stored or none is. A XID in another authority mode, a host at its
    limit of new XIDs, another request in flight for the XID, and a
    store failure are `not-synced`.
 9. Answer `synced`.
+
+An over-long chain is refused at step 5, after the ticket's one sync
+was spent at step 4. A wallet whose chain is over a provider's cap in
+records cannot sync there, and trying costs it that ticket's sync.
 
 The provider changes no approval row: not the ticket, not the request,
 not a mismatch or attempt counter. It stores no document, so it does
@@ -365,12 +398,28 @@ not start to serve the XID (4.2) and does not learn which hosts the
 identity uses. The route never stores a record as evidence and never
 makes a provider `conflict`.
 
-There are two answers. 200 `{ "outcome": "synced" }`: the provider's
-head is now the chain's last record. 409 `{ "outcome": "not-synced" }`:
-every other case, with no reason and no `have`, also for a body that
-does not parse and a missing or wrong bearer value. The only others
-are 413, 429 `refused:rate`, and 503 `refused:busy`, which depend on
-the source and the host and never on the XID.
+From the moment the ticket is looked at there are two answers. 200
+`{ "outcome": "synced" }`: the provider's head is now the chain's last
+record. 409 `{ "outcome": "not-synced" }`: every other case, with the
+same status, the same body, no reason, no `have` and no `Retry-After`,
+also when the host ran out of workers after the ticket was spent. The
+only other answers are those of step 1: 413, 429 `refused:rate`, and
+503 `refused:busy`. They are decided before the ticket and the chain
+are read, depend on the source and the load on the host, and never on
+a ticket or a XID. A wallet retries them by the rule of 8.1; the
+ticket's sync is not spent by them.
+
+**What `not-synced` says about the store.** Storage is one database
+transaction, and the provider does no work that can fail between that
+transaction's commit and the answer `synced`. So `not-synced` means
+nothing was stored, with one exception no database can remove: if the
+connection to the database is lost while the commit is being
+acknowledged, the provider cannot know whether the commit took effect.
+It answers `not-synced`, and the records may be stored. A wallet
+therefore treats `not-synced` as "not known to be synced", never as
+proof that the provider holds nothing more than before. It loses
+nothing by this: the next approval at that provider answers
+`stale-state` or does not.
 
 The signature reused here is the approval signature. This service adds
 no signing domain and asks the key for nothing new.
@@ -617,4 +666,4 @@ the host.
 | `issuer_sync` | bodies and answers for the rules of section 7 |
 | `order` | the verifier's answer for each order in which a host can receive a prefix, two rivals, and a handoff |
 | `evidence_sets` | one valid set for each shape, and one refused set for each rule |
-| `reader` | held bundle, each host's reply, and the expected result. Written from sections 9 and 10. **Not yet run against a reader** |
+| `reader` | held bundle, each host's reply (and, where the agreed document changes the declared set, the replies of the new set under `then_the_new_set`), and the expected result. Written from sections 9 and 10 and run by the desktop client's tests |
