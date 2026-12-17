@@ -1343,8 +1343,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dialoguer",
  "ed25519-dalek",
  "fips204",
+ "hex",
  "identikey-wallet",
  "rand_core 0.6.4",
  "tempfile",

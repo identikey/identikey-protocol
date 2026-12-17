@@ -43,6 +43,11 @@ The first store is the IKEYW v2 file. The Argon2id shell that encrypts the
 identikey encrypts these records too. One unlock reveals both. Removing a
 secret from memory does not remove it from disk until the wallet is saved.
 
+`ikey secret add` reads the value from stdin (or a hidden prompt when stdin
+is a terminal) and saves the wallet. `ikey secret list` and `ikey secret show`
+print the id, label, and commitment. `ikey secret show --reveal` writes the
+value to stdout. `ikey secret remove` drops the record on the next save.
+
 ## 4. Out of scope
 
 - Redeem, copy-out, and the proxy use grant.

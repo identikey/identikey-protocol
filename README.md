@@ -15,7 +15,7 @@ are meant to outlive any single steward.
 | [`identikey-capability`](crates/identikey-capability) | Agency capability tokens: Biscuit mint/verify, Ed25519 authority, holder checks (never `holder` facts). Wire + validators, no lifecycle. Spec [`identikey-capability-v1.md`](docs/standards/identikey-capability-v1.md). |
 | [`identikey-wallet`](crates/identikey-wallet) | Password-encrypted identity wallet: `IKEYW` v2 file format (Argon2id + XChaCha20-Poly1305), OS keychain key caching (macOS Keychain / Secret Service / Windows Credential Manager), Gordian Envelope container with forward-compatible unknown-assertion preservation. Generic over the identity type via the `WalletIdentity` trait. |
 | [`identikey-log`](crates/identikey-log) | Signed, actor-attributed, content-addressed, causally-ordered append-only op log, as a *profile* of Gordian Envelope. Signatures cover a digest tree, so a partially redacted op still verifies. Builds for `wasm32-unknown-unknown`. |
-| [`ikey`](ikey) | CLI for managing identity wallets: `ikey identity new/list/show/use/delete`, `ikey wallet lock/unlock/status/path`. Identities are Ed25519 + optional ML-DSA-87 (post-quantum). |
+| [`ikey`](ikey) | CLI for managing identity wallets: `ikey identity new/list/show/use/delete`, `ikey wallet lock/unlock/status/path`, `ikey secret add/list/show/remove`. Identities are Ed25519 + optional ML-DSA-87 (post-quantum). Secrets are opaque records in the same file. |
 
 ## Building for the browser
 
@@ -54,6 +54,8 @@ ikey identity new --name alice     # Ed25519 + ML-DSA-87
 ikey identity list
 ikey identity use alice
 ikey wallet status
+printf '%s' 'ghp_example' | ikey secret add --label github
+ikey secret list
 ```
 
 The wallet is a single password-encrypted file (`ikey wallet path` shows

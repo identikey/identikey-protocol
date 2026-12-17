@@ -3,11 +3,12 @@
 //! Manages a password-encrypted wallet of cryptographic identities
 //! (Ed25519 + optional ML-DSA-87), usable by any IdentiKey application.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use identikey_wallet::{
-    default_provider_for, BasicIdentity, KeyPair, Wallet, WalletIdentity as _,
+    BasicIdentity, KeyPair, SecretId, Wallet, WalletIdentity as _, default_provider_for,
 };
+use std::io::{IsTerminal, Read, Write};
 
 type IkeyWallet = Wallet<BasicIdentity>;
 
@@ -30,6 +31,9 @@ enum Command {
     /// Manage the wallet itself (lock/unlock/status)
     #[command(subcommand)]
     Wallet(WalletCommand),
+    /// Manage opaque secrets stored in the wallet
+    #[command(subcommand)]
+    Secret(SecretCommand),
 }
 
 #[derive(Subcommand)]
@@ -68,11 +72,37 @@ enum WalletCommand {
     Path,
 }
 
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Seal a secret into the wallet. The value is read from stdin, or prompted when stdin is a terminal.
+    Add {
+        /// Label stored with the secret (no slash, no NUL)
+        #[arg(long)]
+        label: String,
+    },
+    /// List secrets. Values are omitted.
+    List,
+    /// Show one secret. The value is omitted unless --reveal is set.
+    Show {
+        /// Secret id
+        id: String,
+        /// Write the secret bytes to stdout and nothing else
+        #[arg(long)]
+        reveal: bool,
+    },
+    /// Remove a secret and save the wallet
+    Remove {
+        /// Secret id
+        id: String,
+    },
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Identity(cmd) => identity_command(cmd, cli.wallet.as_deref()),
         Command::Wallet(cmd) => wallet_command(cmd, cli.wallet.as_deref()),
+        Command::Secret(cmd) => secret_command(cmd, cli.wallet.as_deref()),
     }
 }
 
@@ -201,7 +231,10 @@ fn wallet_command(cmd: WalletCommand, wallet_path: Option<&str>) -> Result<()> {
         WalletCommand::Lock => {
             let provider = default_provider_for(&path, params);
             provider.clear_key()?;
-            println!("Wallet locked (cached key cleared from {}).", provider.name());
+            println!(
+                "Wallet locked (cached key cleared from {}).",
+                provider.name()
+            );
             Ok(())
         }
         WalletCommand::Status => {
@@ -218,4 +251,104 @@ fn wallet_command(cmd: WalletCommand, wallet_path: Option<&str>) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn secret_command(cmd: SecretCommand, wallet_path: Option<&str>) -> Result<()> {
+    match cmd {
+        SecretCommand::Add { label } => {
+            let value = read_secret_value()?;
+            let mut wallet = IkeyWallet::load(wallet_path)?;
+            let is_new = wallet.is_new();
+            let id = wallet.insert_secret(&label, &value)?;
+            let commitment = wallet
+                .secret(&id)
+                .ok_or_else(|| anyhow!("secret '{id}' was not stored"))?
+                .commitment();
+            wallet.save(is_new)?;
+            println!("Id:         {id}");
+            println!("Label:      {label}");
+            println!("Salt:       {}", hex::encode(commitment.salt));
+            println!("Commitment: {}", hex::encode(commitment.commitment));
+            Ok(())
+        }
+        SecretCommand::List => {
+            let wallet = IkeyWallet::load(wallet_path)?;
+            let meta = wallet.secret_meta();
+            if meta.is_empty() {
+                println!("No secrets.");
+                return Ok(());
+            }
+            for item in meta {
+                println!(
+                    "{}  {}  {}",
+                    item.id,
+                    item.label,
+                    hex::encode(item.commitment.commitment)
+                );
+            }
+            Ok(())
+        }
+        SecretCommand::Show { id, reveal } => {
+            let wallet = IkeyWallet::load(wallet_path)?;
+            let id = SecretId::new(id)?;
+            let secret = wallet
+                .secret(&id)
+                .ok_or_else(|| anyhow!("Secret '{id}' not found"))?;
+            if reveal {
+                let mut out = std::io::stdout().lock();
+                out.write_all(secret.value())?;
+                out.flush()?;
+                return Ok(());
+            }
+            let commitment = secret.commitment();
+            println!("Id:         {id}");
+            println!("Label:      {}", secret.label());
+            println!("Created:    {} (epoch seconds)", secret.created_at());
+            println!("Salt:       {}", hex::encode(commitment.salt));
+            println!("Commitment: {}", hex::encode(commitment.commitment));
+            Ok(())
+        }
+        SecretCommand::Remove { id } => {
+            let mut wallet = IkeyWallet::load(wallet_path)?;
+            let id = SecretId::new(id)?;
+            if !wallet.remove_secret(&id) {
+                bail!("Secret '{id}' not found");
+            }
+            wallet.save(false)?;
+            println!("Removed secret '{id}'");
+            Ok(())
+        }
+    }
+}
+
+/// The largest value the store accepts. Kept in step with `identikey_secret::MAX_VALUE_LEN`.
+const MAX_SECRET_LEN: usize = 64 * 1024;
+
+fn read_secret_value() -> Result<Vec<u8>> {
+    let stdin = std::io::stdin();
+    let bytes = if stdin.is_terminal() {
+        dialoguer::Password::new()
+            .with_prompt("Secret value")
+            .interact()?
+            .into_bytes()
+    } else {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let mut locked = stdin.lock();
+        loop {
+            let n = locked.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            if buf.len() + n > MAX_SECRET_LEN {
+                bail!("secret value is empty or too large");
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        buf
+    };
+    if bytes.is_empty() || bytes.len() > MAX_SECRET_LEN {
+        bail!("secret value is empty or too large");
+    }
+    Ok(bytes)
 }

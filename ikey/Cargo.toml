@@ -14,7 +14,9 @@ path = "src/main.rs"
 identikey-wallet = { path = "../crates/identikey-wallet" }
 anyhow = { workspace = true }
 clap = { workspace = true }
+dialoguer = { workspace = true }
 ed25519-dalek = { workspace = true }
+hex = { workspace = true }
 fips204 = "0.4"
 rand_core = { workspace = true }
 

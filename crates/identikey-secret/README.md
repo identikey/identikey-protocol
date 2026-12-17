@@ -19,5 +19,8 @@ identity, under the wallet predicate `sealed-secret`. Unlocking the wallet
 unlocks these secrets. That is local custody, not a redeem grant and not a
 guild holder.
 
+`ikey secret` is the command for this file: `add`, `list`, `show`,
+`show --reveal`, and `remove`. List and show omit the value.
+
 identikey-core does not use this store. Its database holds custody scalars
 and a cache of keyspace wraps. Those are not foreign-secret records.
