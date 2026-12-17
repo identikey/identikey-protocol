@@ -1,0 +1,36 @@
+[package]
+name = "identikey-group-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Client of identikey-group-service-v1: read, propose, approve, settle, found and exit a governed group, with the verifier's stored record and the independence test"
+
+[dependencies]
+identikey-group = { path = "../identikey-group" }
+# Same pin as identikey-group: the profile's bodies are deterministic CBOR.
+dcbor = "=0.25.2"
+ed25519-dalek = { version = "2.1.1", features = ["rand_core"] }
+bs58 = { workspace = true }
+rand_core = { workspace = true, features = ["getrandom"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# Blocking HTTP. No default features: the defaults pull webpki-roots
+# (CDLA-Permissive-2.0), which deny.toml refuses. Roots come from the
+# operating system through rustls-native-certs instead.
+ureq = { version = "3.3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+# The in-memory test server only.
+tiny_http = { version = "0.12", optional = true }
+
+[features]
+default = []
+# An in-memory registrar and witness that speak the profile over loopback
+# HTTP, for tests. Not a server product.
+memory-server = ["dep:tiny_http"]
+
+[dev-dependencies]
+identikey-group-client = { path = ".", features = ["memory-server"] }
+tempfile = { workspace = true }

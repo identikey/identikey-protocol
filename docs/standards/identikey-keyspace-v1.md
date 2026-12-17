@@ -5,7 +5,10 @@
 **Updated:** 2026-10-13 (`ikp-2l8`: `PublicKey.alg` `x25519`)
 **Does not implement:** a crate in this workspace. Ops ride
 [`identikey-log`](../../crates/identikey-log). First product consumer:
-identikey-core `guild-keyspaces` / Lightning Mesh (product word **guild**).
+identikey-core `guild-keyspaces` / Lightning Mesh, whose screens label a
+keyspace a **guild**. A keyspace is a shared-key lineage. The governed
+identity that word also names is a group
+([`identikey-group-v1.md`](identikey-group-v1.md)), a different object.
 **Does not specify:** FOKS servers, `user@host`, encrypted git, or FOKS KV.
 
 This is the protocol-tier answer to “how do several identikeys hold keys
@@ -28,9 +31,11 @@ so this file stands alone. That table is not patched here.
 A keyspace roster is not a grant. A Biscuit is not a wrap-list. A
 recryption group is not a keyspace. Mixing any two is a protocol error.
 
-Lightning Mesh UI and Admin say **guild** for this object. Op kinds and
-this document say **keyspace**. One object, two words. No OIDC claim
-named `guilds`. Do not title this standard `guild-v1`.
+Lightning Mesh UI and Admin label this object a **guild**. Op kinds and
+this document say **keyspace**. The word guild also names a governed
+group ([`identikey-group-v1.md`](identikey-group-v1.md)), which is a
+different object and not a keyspace. No OIDC claim named `guilds`. Do
+not title this standard `guild-v1`.
 
 ---
 
@@ -206,10 +211,37 @@ No HPKE. No PQ wrap in v1. An unknown `alg` is not a successful unwrap.
 
 ```
 dh = ECDH(ephemeral_sk, recipient_pk)
-k  = blake3(
-       "identikey-keyspace-v1-wrap" || dh || ephemeral || recipient
-     )[0:32]
+k  = BLAKE3-derive-key( context, dh || ephemeral || recipient )
 ```
+
+`k` is the 32-byte output of BLAKE3 in key-derivation mode
+(`blake3::derive_key`). `context` is fixed by the wrap `alg`:
+
+| `alg` | `context` (UTF-8, no terminator) |
+|---|---|
+| `x25519-xchacha20poly1305` | `identikey keyspace-v1 wrap key x25519-xchacha20poly1305` |
+| `p256-xchacha20poly1305` | `identikey keyspace-v1 wrap key p256-xchacha20poly1305` |
+
+`dh` is 32 bytes. `ephemeral` and `recipient` are the bytes carried in
+the wrap: 32 each for X25519, 33 each for P-256. The lengths are fixed
+per `alg`, so the concatenation needs no separators.
+
+Known answer, with `dh` = 32 bytes of `0x11`, `ephemeral` all `0x22`,
+`recipient` all `0x33`:
+
+| `alg` | `k` (hex) |
+|---|---|
+| `x25519-xchacha20poly1305` | `ad799ab492b0d6c54e41260bd866c433f0f3072b0b7fa3a77cca58c6731c8d76` |
+| `p256-xchacha20poly1305` | `1a3284a25b59ec9365ad2f52906b624dc16e77e91f8623b8df38e795070f4ad4` |
+
+Both values were reproduced on 2026-11-27 with a second BLAKE3
+implementation, written separately from the `blake3` crate that
+produced them.
+
+Changed 2026-11-27, before any release. Until then `k` was a plain
+BLAKE3 hash of the label `identikey-keyspace-v1-wrap` and the same three
+inputs. A wrap sealed under the earlier construction does not open.
+The convention is in [`key-derivation.md`](key-derivation.md).
 
 Encrypt the PTK with XChaCha20-Poly1305, key `k`, nonce 24 bytes.
 Ciphertext is ciphertext ‖ 16-byte tag.
@@ -386,3 +418,7 @@ Suggested path when filled: `docs/standards/vectors/keyspace-v1/`.
   [`identikey-share-v1.md`](identikey-share-v1.md). That crate does not author
   `keyspace.*` ops.
 - Lightning Admin UI
+- A governed group: an identity of its own, quorum governance, a
+  witness, and delegation. That is
+  [`identikey-group-v1.md`](identikey-group-v1.md). A group is not a
+  keyspace and does not change these bytes.

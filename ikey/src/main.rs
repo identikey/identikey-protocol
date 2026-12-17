@@ -3,7 +3,9 @@
 //! Manages a password-encrypted wallet of cryptographic identities
 //! (Ed25519 + optional ML-DSA-87), usable by any IdentiKey application.
 
-use anyhow::{Result, anyhow, bail};
+mod group;
+
+use anyhow::{anyhow, bail, Result};
 use clap::{Parser, Subcommand};
 use identikey_wallet::{
     BasicIdentity, KeyPair, SecretId, Wallet, WalletIdentity as _, default_provider_for,
@@ -34,6 +36,8 @@ enum Command {
     /// Manage opaque secrets stored in the wallet
     #[command(subcommand)]
     Secret(SecretCommand),
+    /// Found, read, and run a governed group (identikey-group-service-v1)
+    Group(Box<group::GroupArgs>),
 }
 
 #[derive(Subcommand)]
@@ -103,6 +107,7 @@ fn main() -> Result<()> {
         Command::Identity(cmd) => identity_command(cmd, cli.wallet.as_deref()),
         Command::Wallet(cmd) => wallet_command(cmd, cli.wallet.as_deref()),
         Command::Secret(cmd) => secret_command(cmd, cli.wallet.as_deref()),
+        Command::Group(args) => group::run(*args, cli.wallet.as_deref()),
     }
 }
 

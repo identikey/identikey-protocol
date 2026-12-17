@@ -244,7 +244,18 @@ pub fn verify_ml_dsa_87(public_key: &[u8], msg: &[u8], sig: &[u8]) -> Result<()>
 }
 
 /// The actor field, as a key something can be verified against.
+///
+/// `actor` is untrusted input. Bytes that do not decompress to an Ed25519
+/// curve point are [`LogError::InvalidKey`]: `bc-crypto` 0.14 unwraps the key
+/// parse inside `verify`, so handing it such bytes panics the caller
+/// (`ikp-o70`). Every verify path in this module goes through here.
+///
+/// This checks decompression only. A weak (small-order) or non-canonically
+/// encoded key still parses; screening those is a profile's decision, and the
+/// group profile makes it (see `tests/cosign.rs`).
 pub fn actor_key(actor: &Hash32) -> Result<SigningPublicKey> {
+    ed25519_dalek::VerifyingKey::from_bytes(actor)
+        .map_err(|_| LogError::InvalidKey("ed25519"))?;
     Ok(SigningPublicKey::from_ed25519(Ed25519PublicKey::from_data(*actor)))
 }
 

@@ -138,6 +138,7 @@ impl Signer for SoftwareSigner {
                 })
             }
             ClassicalSecret::P256(sk) => {
+                // RFC 6979, additional data empty. This is the login path.
                 use p256::ecdsa::signature::Signer as _;
                 let sig: p256::ecdsa::Signature = sk.sign(payload);
                 Ok(ClassicalSignature {

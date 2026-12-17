@@ -1,6 +1,7 @@
 //! Wallet file management with credential provider integration.
 
 use anyhow::{Context as _, Result, anyhow};
+#[cfg(feature = "prompt")]
 use dialoguer::Password;
 use directories::ProjectDirs;
 use identikey_secret::{SealedSecret, SecretId, SecretMeta, SecretStore};
@@ -17,6 +18,7 @@ use super::format::{
 };
 
 /// Get password from env var or interactive prompt
+#[cfg(feature = "prompt")]
 fn get_password(prompt: &str, env_var: &str) -> Result<String> {
     if let Ok(password) = std::env::var(env_var) {
         return Ok(password);
@@ -24,7 +26,21 @@ fn get_password(prompt: &str, env_var: &str) -> Result<String> {
     Ok(Password::new().with_prompt(prompt).interact()?)
 }
 
+/// Without the `prompt` feature there is no terminal to ask: the env var or an error.
+#[cfg(not(feature = "prompt"))]
+fn get_password(_prompt: &str, env_var: &str) -> Result<String> {
+    std::env::var(env_var).map_err(|_| {
+        anyhow!("No wallet password supplied: use Wallet::open or Wallet::create, or set {env_var}")
+    })
+}
+
+#[cfg(not(feature = "prompt"))]
+fn get_password_with_confirm(env_var: &str) -> Result<String> {
+    get_password("", env_var)
+}
+
 /// Get password with confirmation from env var or interactive prompts
+#[cfg(feature = "prompt")]
 fn get_password_with_confirm(env_var: &str) -> Result<String> {
     if let Ok(password) = std::env::var(env_var) {
         return Ok(password);
@@ -47,6 +63,12 @@ pub struct Wallet<I: WalletIdentity> {
     path: PathBuf,
     key: [u8; 32],
     salt: [u8; 32],
+    /// False until a real key is set. A wallet without one must not be written.
+    keyed: bool,
+    /// Set for an IKEYW v3 file. `key` is then the random wallet key and
+    /// `persist` rewrites the body under the stored header.
+    bound_header: Option<Vec<u8>>,
+    slot_infos: Vec<crate::slots::SlotInfo>,
 }
 
 impl<I: WalletIdentity> Drop for Wallet<I> {
@@ -79,6 +101,9 @@ impl<I: WalletIdentity> Wallet<I> {
                 path,
                 key: [0u8; 32], // Placeholder, will be set on save
                 salt,
+                keyed: false,
+                bound_header: None,
+                slot_infos: Vec::new(),
             });
         }
 
@@ -95,6 +120,9 @@ impl<I: WalletIdentity> Wallet<I> {
                     path,
                     key,
                     salt,
+                    keyed: true,
+                    bound_header: None,
+                    slot_infos: Vec::new(),
                 });
             }
             // Cached key didn't work (different wallet?), fall through to password prompt
@@ -116,7 +144,90 @@ impl<I: WalletIdentity> Wallet<I> {
             path,
             key,
             salt,
+            keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         })
+    }
+
+    /// Create a new wallet file at `path`, encrypted under `password`.
+    ///
+    /// For applications that collect the password themselves. Never prompts and
+    /// touches no environment variable or keychain. Refuses to replace an
+    /// existing file.
+    pub fn create(path: impl Into<PathBuf>, data: WalletData<I>, password: &str) -> Result<Self> {
+        let path = path.into();
+        let mut salt = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut salt);
+        let key = derive_key(password, &salt)?;
+        let wallet = Self {
+            data,
+            path,
+            key,
+            salt,
+            keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
+        };
+        let encrypted = encrypt_wallet_with_key(&wallet.data, &wallet.key, &salt, I::PARAMS)?;
+        write_new_secret_file(&wallet.path, &encrypted).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow!("A wallet already exists at {}", wallet.path.display())
+            } else {
+                anyhow!("Failed to write wallet to {}: {e}", wallet.path.display())
+            }
+        })?;
+        Ok(wallet)
+    }
+
+    /// Open the wallet file at `path` with `password`. Never prompts and
+    /// touches no environment variable or keychain.
+    pub fn open(path: impl Into<PathBuf>, password: &str) -> Result<Self> {
+        let path = path.into();
+        let encrypted = fs::read(&path)
+            .with_context(|| format!("Failed to read wallet from {}", path.display()))?;
+        if encrypted.len() >= 6 && encrypted[5] == 3 {
+            let opened = crate::slots::open_password(&encrypted, &password, I::PARAMS)
+                .map_err(|e| anyhow!(e.to_string()))?;
+            return Ok(Self {
+                data: opened.data,
+                path,
+                key: opened.wallet_key,
+                salt: [0u8; 32],
+                keyed: true,
+                bound_header: Some(opened.header),
+                slot_infos: opened.slots,
+            });
+        }
+        let salt = extract_salt(&encrypted, I::PARAMS)?;
+        let key = derive_key(password, &salt)?;
+        let data = decrypt_wallet_with_key(&encrypted, &key, I::PARAMS)
+            .context("Failed to decrypt wallet (wrong password?)")?;
+        Ok(Self {
+            data,
+            path,
+            key,
+            salt,
+            keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
+        })
+    }
+
+    /// Write the wallet back to its file under the key it was opened with.
+    /// Never prompts and touches no keychain.
+    pub fn persist(&self) -> Result<()> {
+        if !self.keyed {
+            anyhow::bail!("Wallet has no encryption key yet; refusing to write it");
+        }
+        let encrypted = if let Some(header) = &self.bound_header {
+            crate::slots::reseal(&self.data, &self.key, header, I::PARAMS)
+                .map_err(|e| anyhow!(e.to_string()))?
+        } else {
+            encrypt_wallet_with_key(&self.data, &self.key, &self.salt, I::PARAMS)?
+        };
+        write_secret_file(&self.path, &encrypted)
+            .with_context(|| format!("Failed to write wallet to {}", self.path.display()))
     }
 
     /// Seal `value` into this wallet. Call [`Self::save`] to write it.
@@ -174,6 +285,7 @@ impl<I: WalletIdentity> Wallet<I> {
             // Update self with new key/salt
             self.key = key;
             self.salt = salt;
+            self.keyed = true;
 
             // Cache for future use
             if let Err(e) = provider.store_key(&key) {
@@ -182,7 +294,11 @@ impl<I: WalletIdentity> Wallet<I> {
 
             (key, salt)
         } else {
-            // Existing wallet: use cached key (should have been set during load)
+            // Existing wallet: use the key set during load. A wallet that never
+            // got one would be written under the all-zero placeholder.
+            if !self.keyed {
+                anyhow::bail!("Wallet has no encryption key yet; save it as new first");
+            }
             (self.key, self.salt)
         };
 
@@ -231,7 +347,78 @@ impl<I: WalletIdentity> Wallet<I> {
             path,
             key,
             salt,
+            keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
         }
+    }
+
+    /// Write a v3 file with one device slot. Writes nothing when the
+    /// hardware secret does not agree. Does not fall back to a password file.
+    pub fn create_bound(
+        path: impl Into<PathBuf>,
+        data: WalletData<I>,
+        password: &str,
+        hardware: &dyn identikey_auth::HardwareSecret,
+    ) -> std::result::Result<Self, crate::slots::WalletError> {
+        let path = path.into();
+        let (encrypted, wallet_key, header, slots) =
+            crate::slots::create_bound(&data, password, hardware, I::PARAMS)?;
+        write_new_secret_file(&path, &encrypted).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                crate::slots::WalletError::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("A wallet already exists at {}", path.display()),
+                ))
+            } else {
+                crate::slots::WalletError::Io(e)
+            }
+        })?;
+        Ok(Self {
+            data,
+            path,
+            key: wallet_key,
+            salt: [0u8; 32],
+            keyed: true,
+            bound_header: Some(header),
+            slot_infos: slots,
+        })
+    }
+
+    pub fn open_bound(
+        path: impl Into<PathBuf>,
+        password: &str,
+        hardware: Option<&dyn identikey_auth::HardwareSecret>,
+    ) -> std::result::Result<Self, crate::slots::WalletError> {
+        let path = path.into();
+        let encrypted = fs::read(&path).map_err(crate::slots::WalletError::Io)?;
+        let opened = crate::slots::open_bound(&encrypted, password, hardware, I::PARAMS)?;
+        Ok(Self {
+            data: opened.data,
+            path,
+            key: opened.wallet_key,
+            salt: [0u8; 32],
+            keyed: true,
+            bound_header: if opened.header.is_empty() {
+                None
+            } else {
+                Some(opened.header)
+            },
+            slot_infos: opened.slots,
+        })
+    }
+
+    pub fn export_backup(
+        &self,
+        dest: impl AsRef<std::path::Path>,
+        backup_password: &str,
+    ) -> std::result::Result<(), crate::slots::WalletError> {
+        let bytes = crate::slots::export_backup(&self.data, backup_password, I::PARAMS)?;
+        write_new_secret_file(dest.as_ref(), &bytes).map_err(crate::slots::WalletError::Io)
+    }
+
+    pub fn slots(&self) -> &[crate::slots::SlotInfo] {
+        &self.slot_infos
     }
 }
 
@@ -241,6 +428,23 @@ impl<I: WalletIdentity> Wallet<I> {
 /// the file is world-readable). On other platforms falls back to a plain write
 /// — callers should document the lack of OS-level protection there.
 pub fn write_secret_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    let tmp_path = write_secret_temp(path, contents)?;
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
+/// Like [`write_secret_file`], but fails with `AlreadyExists` instead of
+/// replacing a file. The check and the placement are one atomic step.
+pub fn write_new_secret_file(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    let tmp_path = write_secret_temp(path, contents)?;
+    // A hard link never replaces its target, unlike rename.
+    let linked = fs::hard_link(&tmp_path, path);
+    let _ = fs::remove_file(&tmp_path);
+    linked
+}
+
+/// Write `contents` to a synced, owner-only temp file beside `path`.
+fn write_secret_temp(path: &std::path::Path, contents: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
 
     if let Some(parent) = path.parent() {
@@ -272,8 +476,7 @@ pub fn write_secret_file(path: &std::path::Path, contents: &[u8]) -> std::io::Re
         file.sync_all()?;
     }
 
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    Ok(tmp_path)
 }
 
 #[cfg(test)]
@@ -331,6 +534,49 @@ mod tests {
                 .unwrap();
 
         assert!(wallet.data.identities.contains_key("test"));
+    }
+
+    #[test]
+    fn create_open_persist_without_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.ikeyw");
+
+        let mut data: WalletData<BasicIdentity> = WalletData::new();
+        data.identities
+            .insert("main".to_string(), test_identity(0x31));
+        Wallet::create(&path, data, "a password").unwrap();
+
+        // A second create must not replace the first wallet.
+        let before = std::fs::read(&path).unwrap();
+        let err = Wallet::<BasicIdentity>::create(&path, WalletData::new(), "other")
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("already exists"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!dir.path().join(".wallet.ikeyw.tmp").exists());
+
+        assert!(Wallet::<BasicIdentity>::open(&path, "wrong").is_err());
+        let mut wallet: Wallet<BasicIdentity> = Wallet::open(&path, "a password").unwrap();
+        wallet
+            .data
+            .identities
+            .insert("second".to_string(), test_identity(0x32));
+        wallet.persist().unwrap();
+
+        let reopened: Wallet<BasicIdentity> = Wallet::open(&path, "a password").unwrap();
+        assert_eq!(reopened.data.identities.len(), 2);
+    }
+
+    #[test]
+    fn a_wallet_without_a_key_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet.ikeyw");
+        let provider = MemoryProvider::new();
+        let mut wallet: Wallet<BasicIdentity> =
+            Wallet::load_with_provider(Some(path.to_str().unwrap()), &provider).unwrap();
+        assert!(wallet.save_with_provider(false, &provider).is_err());
+        assert!(wallet.persist().is_err());
+        assert!(!path.exists());
     }
 
     #[test]

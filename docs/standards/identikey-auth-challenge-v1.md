@@ -103,8 +103,9 @@ Challenge := {
 ```
 
 The verifier picks `nonce` (never the claimant) so freshness is server-controlled. `aud` is a free-form
-service identifier (e.g. `"papyrus"`, or a scroll/Guild id for scoped proofs); it is **not** a hosted
-domain and requires no DNS.
+service identifier (e.g. `"papyrus"`, or for a scoped proof the identifier of the one thing the proof
+is for, such as a document id or the base58btc XID of a group); it is **not** a hosted domain and
+requires no DNS.
 
 ### 4.2 Response (returned by the claimant / "peer")
 

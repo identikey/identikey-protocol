@@ -4,6 +4,8 @@ members = [
     "crates/identikey-admit",
     "crates/identikey-auth",
     "crates/identikey-capability",
+    "crates/identikey-group",
+    "crates/identikey-group-client",
     "crates/identikey-log",
     "crates/identikey-secret",
     "crates/identikey-share",

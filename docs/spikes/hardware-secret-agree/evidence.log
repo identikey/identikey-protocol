@@ -1,0 +1,6 @@
+sep_len 32
+soft_len 32
+match true
+sha256 495d4cb15d08ac160ebc58546c6aa7d021a66d570ce19420d905d06b7ff79ca6
+persist unsigned=failed The operation couldn’t be completed. (OSStatus error -34018 - failed to add key to keychain: <SecKeyRef:('com.apple.setoken') 0x76c2c34c40>)
+PASS session-ecdh

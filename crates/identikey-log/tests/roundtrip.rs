@@ -200,6 +200,30 @@ fn flipping_a_signature_bit_is_rejected() {
 }
 
 #[test]
+fn an_actor_that_is_not_a_curve_point_is_an_error_not_a_panic() {
+    // `[2; 32]` does not decompress to an Ed25519 point. The signature is
+    // real; only the key it is checked against is not one. `bc-crypto` 0.14
+    // unwraps the key parse, so this used to panic the verifier (`ikp-o70`).
+    let not_a_point = [2u8; 32];
+    let a = author();
+    let op = Op::new("k.n.v", not_a_point, Hlc::new(1, 0));
+    let signed = a.sign(op).unwrap();
+    let bytes = codec::encode_signed(&signed).unwrap();
+    let envelope = Envelope::try_from_cbor_data(bytes.clone()).unwrap();
+
+    assert!(matches!(sign::actor_key(&not_a_point), Err(LogError::InvalidKey("ed25519"))));
+    assert!(matches!(sign::verify(&signed), Err(LogError::InvalidKey("ed25519"))));
+    assert!(matches!(
+        sign::verify_envelope(&envelope, &not_a_point),
+        Err(LogError::InvalidKey("ed25519"))
+    ));
+    assert!(matches!(
+        sign::decode_and_verify(&bytes),
+        Err(LogError::InvalidKey("ed25519"))
+    ));
+}
+
+#[test]
 fn an_unsigned_op_is_not_silently_accepted_by_the_verifier() {
     let a = author();
     let bytes = codec::encode(&full_op(&a)).unwrap();

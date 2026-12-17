@@ -15,7 +15,7 @@ These are the places a person or an agent meets secret use. Indentation is which
   - Identity, possession proof — `identikey-auth-challenge-v1`
   - Agency, what a holder may do — `identikey-capability-v1` (Biscuit)
   - Foreign-secret redeem profile — capability v1 §7
-  - Shared key material among identikeys — `identikey-keyspace-v1` (product word: guild)
+  - Shared key material among identikeys — `identikey-keyspace-v1` (Lightning screens label a keyspace a guild; a governed group, `identikey-group-v1`, is a different object)
   - Ciphertext share, local and uncommitted — `identikey-share-v1`
   - Wallet container — `wallet-envelope-format` (membership and cached-capability assertions are reserved, not defined)
   - First secret store — `identikey-secret-v1`, sealed in that same IKEYW file. Local custody only. Not the core database and not the Mjolnir vault.
@@ -76,7 +76,7 @@ What each surface puts first when secret use is in play.
 
 ### Lightning guild
 
-1. The product word guild, and the protocol object keyspace.
+1. The screen word guild, and the protocol object it labels here, a keyspace. A governed group (`identikey-group-v1`) is a different object: it binds no keyspace and holds no secret.
 2. Whether this is a house guild (secrets may live here) or an access-node guild (login wrap, not house secrets).
 3. The signed op (`keyspace.join`, `keyspace.change`, `keyspace.assign-node`, `keyspace.nest`). There is no `guild.*` kind and no rename.
 4. The wrap of the PTK to a member's PUK. The wrap is not membership, and membership is not a use grant.
@@ -158,12 +158,12 @@ Use the protocol word in specs and the product word only on the product surface 
 | Who is this? | Identity | Auth challenge. A possession proof is not a grant. |
 | What may this holder do? | Agency, capability | Biscuit. Attenuation is the delegation. One public key is the v1 holder class. |
 | Who can read this ciphertext? | Data access | Recrypt for our ciphertext. Keyspace wraps for a shared PTK. `identikey-share` for a DEK wrapped to recipient public keys. |
-| Product name for a keyspace | Guild | Lightning Mesh and Admin say guild. Op kinds stay `keyspace.*`. Do not title a spec `guild-v1` and do not emit `guild.*`. |
+| Lightning's screen name for a keyspace | Guild | Lightning Mesh and Admin say guild for a keyspace. Op kinds stay `keyspace.*`. Do not title a spec `guild-v1` and do not emit `guild.*`. A governed group (`identikey-group-v1`), which the word guild also names, is a different object: an XID with a roster, rules, and a log. It binds no keyspace and holds no secret. |
 | House secrets | House guild | Keyspace profile `house`. Kick may rekey. |
 | Mesh login wrap | Access-node guild | Keyspace profile `access-node`. Join does not rotate the PTK. Not house secrets. |
 | Radio name | Network name, SSID | `client-network-name`. Not a guild. |
 | Wrap target | PUK, encapsulation key | The public key a PTK or DEK is sealed to. Not the agency holder. The proxy's Sign proof and its PUK are different keys. |
-| Shared group secret | PTK | 32-byte keyspace secret, wrapped to each member's latest PUK. Not a foreign API credential. |
+| Shared keyspace secret | PTK | 32-byte keyspace secret, wrapped to each member's latest PUK. Not a foreign API credential. |
 | Payload key in a share | DEK | The 32-byte key `identikey-share` wraps. Same wrap encoding as a PTK wrap. Not by itself an authorization. |
 | Foreign API credential | Foreign secret | GitHub PAT, API key, or equivalent. Opaque vault. Redeem profile §7. |
 | Letting an agent call an API with that credential | Secret use | Proxy injects the credential. The agent does not receive it. |

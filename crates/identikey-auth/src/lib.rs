@@ -42,16 +42,24 @@ mod cbor;
 
 pub mod algorithm;
 pub mod attestation;
+pub mod browser_approval;
 pub mod challenge;
 pub mod enclave;
 pub mod error;
 pub mod key;
 pub mod nonce;
+pub mod secret;
 pub mod signer;
+pub mod native_state;
 pub mod state;
 pub mod verify;
 
 pub use algorithm::{ClassicalAlg, PqAlg};
+pub use browser_approval::{
+    approval_payload, sign_approval, sign_approval_ml_dsa87, transcript_bytes_from_payload,
+    verify_approval, ApprovalPublicKey, ApprovalSignature, ApprovalTranscript, ApprovalUse,
+    OidcFields, PURPOSE_BROWSER_APPROVAL, ML_DSA_87_PK, ML_DSA_87_SIG,
+};
 pub use attestation::{attest_node_id, verify_node_attestation, NodeAttestation};
 pub use challenge::{signing_payload, Challenge, Response, VERSION};
 pub use error::{AuthError, Result};
@@ -59,6 +67,7 @@ pub use key::{
     ClassicalPublicKey, ClassicalSignature, Fingerprint, PqPublicKey, PqSignature,
 };
 pub use nonce::{ChallengeIssuer, InMemoryNonceStore, NonceStore};
+pub use secret::{HardwareSecret, P256Point, SoftwareSecret};
 pub use signer::{verify_classical, verify_pq, Signer, SoftwareSigner};
 pub use state::{
     observe, state_signing_payload, xid_for_control_key, Head, OperationalKey, StateRecord,
