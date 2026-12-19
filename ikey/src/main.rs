@@ -5,7 +5,7 @@
 
 mod group;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use identikey_wallet::{
     BasicIdentity, KeyPair, SecretId, Wallet, WalletIdentity as _, default_provider_for,
@@ -55,6 +55,11 @@ enum IdentityCommand {
     List,
     /// Show an identity (public material only)
     Show {
+        /// Identity name (default: active identity)
+        name: Option<String>,
+    },
+    /// Write one identity as `ur:envelope/…` (includes secret keys)
+    Export {
         /// Identity name (default: active identity)
         name: Option<String>,
     },
@@ -189,6 +194,28 @@ fn identity_command(cmd: IdentityCommand, wallet_path: Option<&str>) -> Result<(
                 Some(kp) => println!("ML-DSA-87:   {} byte public key", kp.public.len()),
                 None => println!("ML-DSA-87:   (none)"),
             }
+            Ok(())
+        }
+        IdentityCommand::Export { name } => {
+            let wallet = IkeyWallet::load(wallet_path)?;
+            let name = match name.or_else(|| wallet.data.active_identity.clone()) {
+                Some(n) => n,
+                None => bail!("No identity specified and no active identity set"),
+            };
+            let id = wallet
+                .data
+                .identities
+                .get(&name)
+                .ok_or_else(|| anyhow!("Identity '{name}' not found"))?;
+            let envelope = id
+                .to_envelope(&name)
+                .map_err(|e| anyhow!("identity envelope: {e}"))?;
+            let ur = identikey_wallet::to_ur(&envelope);
+            if !ur.to_ascii_lowercase().starts_with("ur:envelope/") {
+                bail!("export produced a non-envelope UR");
+            }
+            eprintln!("ur:envelope for '{name}' includes the secret key");
+            println!("{ur}");
             Ok(())
         }
         IdentityCommand::Use { name } => {

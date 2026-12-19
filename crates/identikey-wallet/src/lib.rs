@@ -24,7 +24,7 @@ pub mod storage;
 
 pub use basic::BasicIdentity;
 pub use credential::{CredentialProvider, account_name_for_wallet, default_provider_for};
-pub use envelope::WalletIdentity;
+pub use envelope::{WalletIdentity, from_ur, to_ur};
 pub use format::{KeyPair, WalletData, WalletParams};
 pub use identikey_secret::{
     MemorySecretStore, SealedSecret, SecretCommitment, SecretId, SecretMeta, SecretStore,

@@ -144,7 +144,7 @@ All keys are stored as **raw byte strings** (CBOR major type 2). No base58. No b
 This eliminates the encoding inconsistency in the v1 format (ed25519/ml-dsa in base58, PRE in base64) and removes a class of bugs entirely.
 
 Base58 and base64 remain the right choice for:
-- **Display/export** (`identity show`, ASCII armor, QR codes)
+- **Display/export** (`identity show`, `ur:envelope` for a whole envelope, QR codes). ASCII armor is legacy read-only.
 - **Wire protocol** (HTTP headers, JSON API responses)
 - **Fingerprints** in user-facing contexts
 

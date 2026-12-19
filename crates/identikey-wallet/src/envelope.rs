@@ -199,6 +199,29 @@ fn wallet_from_envelope<I: WalletIdentity>(
     })
 }
 
+/// Text form for a whole envelope. The UR type is the standard `envelope`.
+pub fn to_ur(envelope: &Envelope) -> String {
+    // Tag 200 is unnamed until the envelope registry runs.
+    bc_envelope::register_tags();
+    envelope.ur_string()
+}
+
+/// Parse a `ur:envelope/…` string. Other UR types are rejected.
+pub fn from_ur(ur: &str) -> Result<Envelope> {
+    bc_envelope::register_tags();
+    let envelope = Envelope::from_ur_string(ur).map_err(|e| anyhow!("ur:envelope: {e}"))?;
+    let ur_type = ur
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if ur_type != "ur:envelope" {
+        return Err(anyhow!("UR type must be envelope, got {ur_type}"));
+    }
+    Ok(envelope)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +262,22 @@ mod tests {
         let decoded = from_envelope(&bytes, &IDENTIKEY_PARAMS).unwrap();
         assert_wallet_eq(&wallet, &decoded);
         assert_eq!(decoded.active_identity, Some("bob".to_string()));
+    }
+
+    #[test]
+    fn ur_round_trip_uses_the_standard_type() {
+        let mut wallet: WalletData<BasicIdentity> = WalletData::new();
+        wallet
+            .identities
+            .insert("alice".to_string(), test_identity(3));
+        let env = wallet_to_envelope(&wallet, &IDENTIKEY_PARAMS).unwrap();
+        let ur = super::to_ur(&env);
+        assert!(ur.to_ascii_lowercase().starts_with("ur:envelope/"), "{ur}");
+        assert!(!ur.to_ascii_lowercase().contains("ur:identikey"));
+        let back = super::from_ur(&ur).unwrap();
+        assert_eq!(back, env);
+        let upper = ur.to_ascii_uppercase();
+        assert_eq!(super::from_ur(&upper).unwrap(), env);
     }
 
     #[test]
