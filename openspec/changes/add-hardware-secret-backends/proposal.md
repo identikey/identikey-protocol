@@ -1,6 +1,6 @@
 # add-hardware-secret-backends
 
-> **PENDING**
+> **PARKED** — revive when a Windows or Linux TPM is available. macOS signed persist, reload, ECDH, and UserPresence passed 2026-12-18 (`docs/spikes/hardware-secret-agree/finding.md`). Do not build the Windows or Linux backend before that.
 
 ## Why
 
