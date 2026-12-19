@@ -16,20 +16,20 @@ P-256 secret agreement works for a non-exportable key on the targeted Windows TP
 
 ## Minimal Test
 
-A session-only Secure Enclave P-256 key on this Mac agreed with a CryptoKit software key. Both sides produced the same 32-byte x-coordinate. SHA-256 of that value is the normalized secret the design uses. A permanent keychain write of the same key, unsigned, failed. Windows, Linux, Touch ID, and a Developer ID signature were not exercised.
+A Developer ID signed spike app (`io.identikey.desktop`, Team ID `3GZ9RHNYZM`, keychain group `3GZ9RHNYZM.io.identikey.desktop`, embedded `PapyrusProvisioning.provisionprofile`) created a Secure Enclave P-256 key, persisted it, reloaded it, and agreed with a CryptoKit software key. Both the session key and the reloaded key produced the same 32-byte x-coordinate as CryptoKit. The same pass succeeded with `UserPresence`. An earlier unsigned run could not persist (OSStatus -34018). Windows and Linux were not exercised.
 
 ## Evidence
 
-`evidence.log` from `repro-command.sh`. Source is `Spike.swift`.
+`evidence.log` from `repro-command.sh` on 2026-12-18. Source is `Spike.swift`. Both runs printed `PASS signed-persist-ecdh`, including `persist presence=true`.
 
 ## Verdict: inconclusive
 
-This Mac can compute a non-exportable Secure Enclave ECDH shared secret that matches software, and an unsigned build cannot store that key. That does not prove the Windows TPM, the Linux TPM, user presence, or a signed macOS build.
+macOS signed persist and ECDH, with and without `UserPresence`, passed on this machine. That does not prove the Windows TPM or the Linux TPM.
 
 ## What Blocked Validation
 
-No Windows TPM and no Linux TPM are on this machine. Persistence needs a Developer ID signed build with the keychain access group (Team ID 3GZ9RHNYZM). The spike omitted `UserPresence` so it would not sit on a Touch ID prompt.
+No Windows TPM and no Linux TPM are on this machine.
 
 ## Recommended Follow-Up
 
-Re-run the same agreement on a signed macOS build, on a Windows TPM with `MS_PLATFORM_CRYPTO_PROVIDER`, and on Linux `TPM2_ECDH_ZGen` without the `tss` group. Until those three pass, do not treat the device slot as shippable on those platforms. The session-only macOS result is enough to keep the hashed-Z contract.
+A macOS `SecureEnclaveSecret` can be written against this result. Do not add the Windows or Linux backend until `MS_PLATFORM_CRYPTO_PROVIDER` and `TPM2_ECDH_ZGen` each return `go`.

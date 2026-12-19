@@ -7,29 +7,40 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-func sepKey(permanent: Bool) -> SecKey {
+let accessGroup = "3GZ9RHNYZM.io.identikey.desktop"
+let keyLabel = "spike-hardware-secret-agree"
+
+func sepKey(permanent: Bool, presence: Bool) -> SecKey {
     var error: Unmanaged<CFError>?
+    var flags: SecAccessControlCreateFlags = .privateKeyUsage
+    if presence { flags.insert(.userPresence) }
     guard let access = SecAccessControlCreateWithFlags(
         nil,
         kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        .privateKeyUsage,
+        flags,
         &error
     ) else {
         fail("access control: \(String(describing: error))")
     }
-    var privateAttrs: [String: Any] = [
+    let privateAttrs: [String: Any] = [
         kSecAttrAccessControl as String: access,
         kSecAttrIsPermanent as String: permanent,
     ]
-    if permanent {
-        privateAttrs[kSecAttrLabel as String] = "spike-hardware-secret-agree"
-    }
-    let attrs: [String: Any] = [
+    var attrs: [String: Any] = [
         kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
         kSecAttrKeySizeInBits as String: 256,
         kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
         kSecPrivateKeyAttrs as String: privateAttrs,
     ]
+    if permanent {
+        // Label and access group are top-level, matching security-framework's
+        // DefaultFileKeychain (omit kSecUseDataProtectionKeychain).
+        attrs[kSecAttrLabel as String] = keyLabel
+        attrs[kSecAttrAccessGroup as String] = accessGroup
+        attrs[kSecPublicKeyAttrs as String] = [
+            kSecAttrIsPermanent as String: true,
+        ]
+    }
     guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, &error) else {
         fail("SEP keygen permanent=\(permanent): \(String(describing: error?.takeRetainedValue()))")
     }
@@ -70,7 +81,7 @@ func agree(_ privateKey: SecKey, peerPublic: SecKey) -> Data {
     return secret
 }
 
-let sep = sepKey(permanent: false)
+let sep = sepKey(permanent: false, presence: false)
 let local = P256.KeyAgreement.PrivateKey()
 let sepPub = externalPublic(sep)
 let localPubData = local.publicKey.x963Representation
@@ -89,26 +100,42 @@ if fromSep != softData { fail("SEP agreement != CryptoKit") }
 let hashed = SHA256.hash(data: fromSep)
 print("sha256 \(hashed.map { String(format: "%02x", $0) }.joined())")
 
-var persistError: Unmanaged<CFError>?
-let access = SecAccessControlCreateWithFlags(
-    nil,
-    kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-    .privateKeyUsage,
-    &persistError
-)!
-let permanentAttrs: [String: Any] = [
-    kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-    kSecAttrKeySizeInBits as String: 256,
-    kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
-    kSecPrivateKeyAttrs as String: [
-        kSecAttrAccessControl as String: access,
-        kSecAttrIsPermanent as String: true,
-        kSecAttrLabel as String: "spike-hardware-secret-agree",
-    ],
+// Drop a leftover spike key so a second run is not a duplicate-item failure.
+let cleanup: [String: Any] = [
+    kSecClass as String: kSecClassKey,
+    kSecAttrLabel as String: keyLabel,
+    kSecAttrAccessGroup as String: accessGroup,
 ]
-if SecKeyCreateRandomKey(permanentAttrs as CFDictionary, &persistError) == nil {
-    print("persist unsigned=failed \(persistError?.takeRetainedValue().localizedDescription ?? "unknown")")
-} else {
-    print("persist unsigned=succeeded")
+SecItemDelete(cleanup as CFDictionary)
+
+let presence = ProcessInfo.processInfo.environment["SPIKE_PRESENCE"] == "1"
+print("persist presence=\(presence) group=\(accessGroup)")
+let stored = sepKey(permanent: true, presence: presence)
+let storedPub = externalPublic(stored)
+let storedSoft = try! local.sharedSecretFromKeyAgreement(
+    with: try! P256.KeyAgreement.PublicKey(x963Representation: storedPub)
+)
+let storedSoftData = storedSoft.withUnsafeBytes { Data($0) }
+let again = agree(stored, peerPublic: localAsSec)
+print("persist_len \(again.count)")
+print("persist_match \(again == storedSoftData)")
+if again != storedSoftData { fail("persisted SEP agreement != CryptoKit") }
+
+let query: [String: Any] = [
+    kSecClass as String: kSecClassKey,
+    kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+    kSecAttrLabel as String: keyLabel,
+    kSecAttrAccessGroup as String: accessGroup,
+    kSecReturnRef as String: true,
+]
+var item: CFTypeRef?
+let status = SecItemCopyMatching(query as CFDictionary, &item)
+print("reload_status \(status)")
+guard status == errSecSuccess, let reloaded = item else {
+    fail("reload persisted key: \(status)")
 }
-print("PASS session-ecdh")
+let fromDisk = agree(reloaded as! SecKey, peerPublic: localAsSec)
+print("reload_match \(fromDisk == storedSoftData)")
+if fromDisk != storedSoftData { fail("reloaded SEP agreement != CryptoKit") }
+SecItemDelete(cleanup as CFDictionary)
+print("PASS signed-persist-ecdh")
