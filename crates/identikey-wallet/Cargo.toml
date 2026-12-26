@@ -35,6 +35,10 @@ zeroize = { workspace = true }
 # OS keyring integration (platform-specific features below)
 keyring = { workspace = true }
 
+# Owner, mode and no-follow checks on signing key files
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 

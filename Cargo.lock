@@ -1480,6 +1480,7 @@ dependencies = [
  "keyring",
  "p256",
  "rand 0.8.7",
+ "rustix",
  "security-framework",
  "serde",
  "sha2 0.10.9",
@@ -1513,11 +1514,14 @@ name = "ikey"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bs58",
  "clap",
  "dialoguer",
  "ed25519-dalek",
  "fips204",
  "hex",
+ "identikey-auth",
+ "identikey-capability",
  "identikey-group",
  "identikey-group-client",
  "identikey-wallet",

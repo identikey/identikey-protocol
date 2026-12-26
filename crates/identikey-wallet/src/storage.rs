@@ -9,7 +9,7 @@ use rand::RngCore;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::credential::{CredentialProvider, default_provider_for};
 use super::envelope::WalletIdentity;
@@ -56,6 +56,21 @@ fn get_password_with_confirm(env_var: &str) -> Result<String> {
     }
 
     Ok(pass1)
+}
+
+/// The cached wallet key, if the provider has a usable one. With
+/// `non_interactive` the macOS keychain may not show an access dialog.
+fn cached_key(provider: &dyn CredentialProvider, non_interactive: bool) -> Option<[u8; 32]> {
+    #[cfg(target_os = "macos")]
+    let _no_dialog = if non_interactive {
+        use security_framework::os::macos::keychain::SecKeychain;
+        Some(SecKeychain::disable_user_interaction().ok()?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let _ = non_interactive;
+    provider.get_key().ok().flatten()
 }
 
 pub struct Wallet<I: WalletIdentity> {
@@ -142,6 +157,55 @@ impl<I: WalletIdentity> Wallet<I> {
         Ok(Self {
             data,
             path,
+            key,
+            salt,
+            keyed: true,
+            bound_header: None,
+            slot_infos: Vec::new(),
+        })
+    }
+
+    /// Load a wallet that must already exist, in either file version.
+    ///
+    /// Takes the key from the credential provider, else the password from the
+    /// application's environment variable, else a prompt. With
+    /// `non_interactive` it fails instead of prompting and caches nothing.
+    pub fn load_existing(path: &std::path::Path, non_interactive: bool) -> Result<Self> {
+        let encrypted = fs::read(path)
+            .with_context(|| format!("Failed to read wallet from {}", path.display()))?;
+        let password = || -> Result<Zeroizing<String>> {
+            let env = I::PARAMS.env_password;
+            if non_interactive && std::env::var(env).is_err() {
+                anyhow::bail!("Wallet is locked and {env} is not set; refusing to prompt");
+            }
+            get_password("Wallet password", env).map(Zeroizing::new)
+        };
+
+        if encrypted.starts_with(b"IKEYW\x03") {
+            return Self::open(path, password()?.as_str());
+        }
+
+        let salt = extract_salt(&encrypted, I::PARAMS)?;
+        let provider = default_provider_for(path, I::PARAMS);
+        let cached = cached_key(provider.as_ref(), non_interactive).and_then(|key| {
+            let data = decrypt_wallet_with_key(&encrypted, &key, I::PARAMS).ok()?;
+            Some((key, data))
+        });
+        let (key, data) = match cached {
+            Some(opened) => opened,
+            None => {
+                let key = derive_key(password()?.as_str(), &salt)?;
+                let data = decrypt_wallet_with_key(&encrypted, &key, I::PARAMS)
+                    .context("Failed to decrypt wallet (wrong password?)")?;
+                if !non_interactive && let Err(e) = provider.store_key(&key) {
+                    eprintln!("Warning: couldn't cache key in {}: {e}", provider.name());
+                }
+                (key, data)
+            }
+        };
+        Ok(Self {
+            data,
+            path: path.to_path_buf(),
             key,
             salt,
             keyed: true,
